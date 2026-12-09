@@ -31,6 +31,14 @@ systemctl enable --now systemd-timesyncd
 ##############################
 # 修改 sysctl 配置（fq、bbr） #
 ##############################
+read -r -p "是否仅添加基础 BBR 配置？(y/n): " choice
+
+if [[ "$choice" == "y" || "$choice" == "Y" ]]; then
+cat <<EOF > /etc/sysctl.conf
+net.core.default_qdisc = fq
+net.ipv4.tcp_congestion_control = bbr
+EOF
+else
 cat <<EOF > /etc/sysctl.conf
 net.core.default_qdisc = fq
 net.ipv4.tcp_congestion_control = bbr
@@ -39,6 +47,7 @@ net.ipv4.tcp_rmem = 4096 87380 16777216
 net.core.rmem_max = 16777216
 net.core.wmem_max = 16777216
 EOF
+fi
 
 sleep 1
 
