@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# snell-v6-manager-script
 # Snell v6 (v6.0.0) 部署与管理脚本
 # 目标环境: Debian 12, 单网卡 eth0, systemd 托管 + 开机自启
 # 参考文档:
@@ -16,6 +17,8 @@ readonly SNELL_SERVICE_NAME="snell-server.service"
 readonly SNELL_SERVICE_FILE="/etc/systemd/system/${SNELL_SERVICE_NAME}"
 readonly SNELL_USER="snell"
 readonly NET_IFACE="eth0"
+readonly SHORTCUT_BIN="/usr/local/bin/s"
+readonly SCRIPT_MARKER="# snell-v6-manager-script"
 
 TMP_DIR=""
 cleanup() {
@@ -44,9 +47,60 @@ err()   { printf "%b[ERROR]%b %s\n" "${C_RED}" "${C_RESET}" "$*" >&2; }
 
 require_root() {
   if [[ "${EUID}" -ne 0 ]]; then
-    err "请使用 root 权限运行此脚本（例如: sudo bash $0）"
+    err "请使用 root 权限运行此脚本（例如: sudo bash $0 或 sudo s）"
     exit 1
   fi
+}
+
+install_shortcut() {
+  local src="${BASH_SOURCE[0]:-}"
+  if [[ -z "${src}" || ! -f "${src}" || ! -r "${src}" ]]; then
+    warn "当前以非文件方式运行，跳过快捷命令 ${SHORTCUT_BIN} 注册。"
+    return 0
+  fi
+
+  local src_real dst_real=""
+  src_real="$(readlink -f "${src}" 2>/dev/null || echo "${src}")"
+  if [[ -e "${SHORTCUT_BIN}" || -L "${SHORTCUT_BIN}" ]]; then
+    dst_real="$(readlink -f "${SHORTCUT_BIN}" 2>/dev/null || echo "${SHORTCUT_BIN}")"
+  fi
+
+  # 已从快捷命令自身启动
+  if [[ "${src_real}" == "${dst_real}" ]]; then
+    return 0
+  fi
+
+  if [[ -e "${SHORTCUT_BIN}" || -L "${SHORTCUT_BIN}" ]]; then
+    if [[ -f "${SHORTCUT_BIN}" ]] && cmp -s "${src_real}" "${SHORTCUT_BIN}" 2>/dev/null; then
+      return 0
+    fi
+    if [[ -f "${SHORTCUT_BIN}" ]] && grep -qF "${SCRIPT_MARKER}" "${SHORTCUT_BIN}" 2>/dev/null; then
+      install -m 0755 -o root -g root "${src_real}" "${SHORTCUT_BIN}"
+      ok "已更新快捷命令: ${SHORTCUT_BIN}（任意目录输入 s 即可呼出交互界面）"
+      return 0
+    fi
+    warn "检测到 ${SHORTCUT_BIN} 已存在且非本脚本创建，跳过自动覆盖。"
+    local ans
+    read -r -p "是否将其覆盖为 Snell v6 快捷命令 s? [y/N]: " ans
+    if [[ ! "${ans}" =~ ^[Yy]$ ]]; then
+      return 0
+    fi
+  else
+    local existing=""
+    existing="$(command -v s 2>/dev/null || true)"
+    if [[ -n "${existing}" && "${existing}" != "${SHORTCUT_BIN}" ]]; then
+      warn "检测到系统中已存在同名命令 s (${existing})。"
+      local ans
+      read -r -p "是否仍安装快捷命令 ${SHORTCUT_BIN}? [y/N]: " ans
+      if [[ ! "${ans}" =~ ^[Yy]$ ]]; then
+        return 0
+      fi
+    fi
+  fi
+
+  install -d -m 0755 /usr/local/bin
+  install -m 0755 -o root -g root "${src_real}" "${SHORTCUT_BIN}"
+  ok "已注册快捷命令: ${SHORTCUT_BIN}（之后在终端输入 s 即可呼出交互界面）"
 }
 
 check_environment() {
@@ -393,6 +447,7 @@ action_generate_config() {
 
   ensure_dependencies
   ensure_snell_user
+  install_shortcut
   install_snell_binary
 
   # 1) 监听协议栈选择
@@ -723,9 +778,14 @@ action_delete_node() {
     old_port="${CFG_PORT}"
   fi
 
-  if [[ ! -f "${SNELL_SERVICE_FILE}" && ! -d "${SNELL_CONF_DIR}" && ! -f "${SNELL_BIN}" ]]; then
+  if [[ ! -f "${SNELL_SERVICE_FILE}" && ! -d "${SNELL_CONF_DIR}" && ! -f "${SNELL_BIN}" && ! -f "${SHORTCUT_BIN}" ]]; then
     warn "未检测到已安装的 Snell 节点（服务、配置与二进制均不存在）。"
     return 0
+  fi
+
+  local has_own_shortcut="0"
+  if [[ -f "${SHORTCUT_BIN}" ]] && grep -qF "${SCRIPT_MARKER}" "${SHORTCUT_BIN}" 2>/dev/null; then
+    has_own_shortcut="1"
   fi
 
   echo "将执行以下清理操作:"
@@ -734,6 +794,7 @@ action_delete_node() {
   echo "  - 删除配置目录及文件: ${SNELL_CONF_DIR}"
   echo "  - 删除二进制文件: ${SNELL_BIN}"
   echo "  - 删除系统用户: ${SNELL_USER}"
+  [[ "${has_own_shortcut}" == "1" ]] && echo "  - 删除快捷命令: ${SHORTCUT_BIN}"
   echo ""
 
   local confirm
@@ -754,6 +815,9 @@ action_delete_node() {
 
   rm -rf "${SNELL_CONF_DIR}"
   rm -f "${SNELL_BIN}"
+  if [[ "${has_own_shortcut}" == "1" ]]; then
+    rm -f "${SHORTCUT_BIN}"
+  fi
 
   if id -u "${SNELL_USER}" >/dev/null 2>&1; then
     userdel "${SNELL_USER}" 2>/dev/null || true
@@ -785,6 +849,9 @@ show_menu() {
   printf "%b============================================%b\n" "${C_CYAN}" "${C_RESET}"
   printf "%b   Snell v%s 管理脚本 (Debian 12 / %s)%b\n" "${C_BOLD}" "${SNELL_VERSION}" "${NET_IFACE}" "${C_RESET}"
   printf "%b   当前服务状态: %s%b\n" "${C_CYAN}" "${svc_state}" "${C_RESET}"
+  if [[ -x "${SHORTCUT_BIN}" ]]; then
+    printf "%b   快捷呼出命令: s%b\n" "${C_CYAN}" "${C_RESET}"
+  fi
   printf "%b============================================%b\n" "${C_CYAN}" "${C_RESET}"
   echo "  1. 生成 snell 配置"
   echo "  2. 查看当前 snell 配置"
@@ -798,6 +865,7 @@ show_menu() {
 main() {
   require_root
   check_environment
+  install_shortcut
 
   while true; do
     show_menu
@@ -813,6 +881,7 @@ main() {
       3) action_export_surge || true ;;
       4) action_export_mihomo || true ;;
       5) action_delete_node || true ;;
+      s|S) continue ;;
       0) info "已退出。"; break ;;
       *) warn "无效选项: ${choice}，请输入 0-5。" ;;
     esac
