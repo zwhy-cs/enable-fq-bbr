@@ -21,7 +21,7 @@ chattr +i /etc/resolv.conf || true
 ##########################################
 echo "开始安装必要的软件包..."
 apt-get update && \
-apt-get install -y unzip wget nano dnsutils python3 jq && \
+apt-get install -y unzip wget nano dnsutils python3 jq apt-utils && \
 DEBIAN_FRONTEND=noninteractive apt-get install -y iperf3
 sudo timedatectl set-timezone Asia/Singapore
 apt install systemd-timesyncd -y
