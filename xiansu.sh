@@ -24,17 +24,21 @@ die() {
 
 require_root() {
     if [[ "${EUID}" -ne 0 ]]; then
-        if [[ -z "${1:-}" ]] && command -v sudo >/dev/null 2>&1 && [[ -n "$SELF_PATH" ]]; then
-            exec sudo bash "$SELF_PATH" "$@"
+        if [[ -z "${1:-}" && -t 0 ]] && command -v sudo >/dev/null 2>&1 && [[ -n "$SELF_PATH" ]]; then
+            exec sudo bash "$SELF_PATH"
         fi
         die "请使用 root 权限运行此脚本"
     fi
 }
 
 check_dependencies() {
+    local auto_install="${1:-0}"
     if ! command -v tc >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1; then
-        echo "正在安装依赖 iproute2..."
-        apt-get update -qq && apt-get install -y -qq iproute2
+        if [[ "$auto_install" == "1" ]]; then
+            echo "正在安装依赖 iproute2..."
+            DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq iproute2
+        fi
     fi
     command -v tc >/dev/null 2>&1 || die "未找到 tc 命令，请安装 iproute2"
     command -v ip >/dev/null 2>&1 || die "未找到 ip 命令，请安装 iproute2"
@@ -85,6 +89,9 @@ EOF
 install_shortcut() {
     local quiet="${1:-0}"
     if [[ -n "$SELF_PATH" && "$SELF_PATH" != "$INSTALL_PATH" ]]; then
+        if [[ -e "$INSTALL_PATH" || -L "$INSTALL_PATH" ]] && ! is_our_script "$INSTALL_PATH"; then
+            die "快捷命令路径 ${INSTALL_PATH} 已被其他文件占用，为避免覆盖原有命令已中止"
+        fi
         if [[ ! -f "$INSTALL_PATH" ]] || ! cmp -s "$SELF_PATH" "$INSTALL_PATH"; then
             install -m 755 "$SELF_PATH" "$INSTALL_PATH"
             if [[ "$quiet" != "1" ]]; then
@@ -103,7 +110,7 @@ ensure_service_file() {
     cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=Global Bandwidth Limit on ${IFACE} (Ingress & Egress)
-After=network-pre.target network.target network-online.target
+After=network-pre.target network.target network-online.target networking.service systemd-networkd.service NetworkManager.service
 Wants=network-online.target
 
 [Service]
@@ -122,15 +129,30 @@ EOF
 
 wait_for_eth0() {
     local max_wait="${1:-15}"
+    local wait_up="${2:-0}"
     local i=0
     while (( i < max_wait )); do
         if [[ -d "/sys/class/net/${IFACE}" ]]; then
-            return 0
+            break
         fi
         sleep 1
-        ((i += 1))
+        i=$((i + 1))
     done
-    [[ -d "/sys/class/net/${IFACE}" ]]
+    [[ -d "/sys/class/net/${IFACE}" ]] || return 1
+
+    if [[ "$wait_up" == "1" ]]; then
+        local up_wait=0
+        local state=""
+        while (( up_wait < 10 )); do
+            state="$(cat "/sys/class/net/${IFACE}/operstate" 2>/dev/null || true)"
+            if [[ "$state" == "up" ]]; then
+                break
+            fi
+            sleep 1
+            up_wait=$((up_wait + 1))
+        done
+    fi
+    return 0
 }
 
 load_modules() {
@@ -148,16 +170,22 @@ compute_htb_burst() {
     local kbit="$1"
     LC_ALL=C awk -v k="$kbit" 'BEGIN {
         b = int((k * 1000 / 8) / 100)
-        if (b < 131072) b = 131072
+        if (b < 65536) b = 65536
         if (b > 16777216) b = 16777216
         printf "%db", b
     }'
+}
+
+has_ingress_redirect() {
+    [[ -d "/sys/class/net/${IFB_DEV}" ]] &&
+        tc filter show dev "$IFACE" parent ffff: 2>/dev/null | grep -Fq " ${IFB_DEV})"
 }
 
 apply_qdisc() {
     local dev="$1"
     local rate_kbit="$2"
     local direction="$3"
+    local mtu="${4:-1500}"
     local rate_tc="${rate_kbit}kbit"
 
     local -a cake_args=(bandwidth "$rate_tc" besteffort)
@@ -174,11 +202,18 @@ apply_qdisc() {
         return 0
     fi
 
-    local burst_bytes
+    local burst_bytes quantum
     burst_bytes="$(compute_htb_burst "$rate_kbit")"
+    quantum="$mtu"
+    if [[ ! "$quantum" =~ ^[0-9]+$ ]] || (( quantum < 1514 )); then
+        quantum=1514
+    elif (( quantum > 60000 )); then
+        quantum=60000
+    fi
+
     if tc qdisc add dev "$dev" root handle 1: htb default 10 2>/dev/null &&
-       tc class add dev "$dev" parent 1: classid 1:1 htb rate "$rate_tc" ceil "$rate_tc" burst "$burst_bytes" cburst "$burst_bytes" 2>/dev/null &&
-       tc class add dev "$dev" parent 1:1 classid 1:10 htb rate "$rate_tc" ceil "$rate_tc" burst "$burst_bytes" cburst "$burst_bytes" 2>/dev/null; then
+       tc class add dev "$dev" parent 1: classid 1:1 htb rate "$rate_tc" ceil "$rate_tc" burst "$burst_bytes" cburst "$burst_bytes" quantum "$quantum" 2>/dev/null &&
+       tc class add dev "$dev" parent 1:1 classid 1:10 htb rate "$rate_tc" ceil "$rate_tc" burst "$burst_bytes" cburst "$burst_bytes" quantum "$quantum" 2>/dev/null; then
         tc qdisc add dev "$dev" parent 1:10 handle 10: fq_codel 2>/dev/null || true
         return 0
     fi
@@ -188,6 +223,10 @@ apply_qdisc() {
 }
 
 clear_limits() {
+    if ! command -v tc >/dev/null 2>&1 || ! command -v ip >/dev/null 2>&1; then
+        return 0
+    fi
+
     if [[ -d "/sys/class/net/${IFACE}" ]]; then
         tc qdisc del dev "$IFACE" ingress 2>/dev/null || true
         tc qdisc del dev "$IFACE" clsact 2>/dev/null || true
@@ -204,6 +243,7 @@ clear_limits() {
 apply_limits() {
     local rate_kbit="${1:-}"
     local wait_secs="${2:-1}"
+    local wait_up="${3:-0}"
 
     if [[ -z "$rate_kbit" ]]; then
         read_config
@@ -220,7 +260,7 @@ apply_limits() {
         return 1
     fi
 
-    if ! wait_for_eth0 "$wait_secs"; then
+    if ! wait_for_eth0 "$wait_secs" "$wait_up"; then
         echo "错误: 未检测到网卡 ${IFACE}" >&2
         return 1
     fi
@@ -229,6 +269,7 @@ apply_limits() {
 
     local mtu
     mtu="$(cat "/sys/class/net/${IFACE}/mtu" 2>/dev/null || echo 1500)"
+    [[ "$mtu" =~ ^[0-9]+$ ]] || mtu=1500
 
     if [[ ! -d "/sys/class/net/${IFB_DEV}" ]]; then
         if ! ip link add name "$IFB_DEV" type ifb 2>/dev/null; then
@@ -242,15 +283,15 @@ apply_limits() {
         return 1
     fi
 
-    # 1. 出方向限速 (eth0 root)
-    if ! apply_qdisc "$IFACE" "$rate_kbit" "egress"; then
+    # 1. 入方向限速 (先配置 ifb_eth0 root，确保重定向后首包即受限)
+    if ! apply_qdisc "$IFB_DEV" "$rate_kbit" "ingress" "$mtu"; then
         clear_limits
-        echo "错误: ${IFACE} 出方向限速配置失败" >&2
+        echo "错误: ${IFACE} 入方向限速配置失败" >&2
         return 1
     fi
 
     # 2. 入方向重定向至 IFB (已存在则复用，避免拆建丢包)
-    if ! tc filter show dev "$IFACE" ingress 2>/dev/null | grep -Fq " ${IFB_DEV})"; then
+    if ! has_ingress_redirect; then
         tc qdisc del dev "$IFACE" ingress 2>/dev/null || true
         tc qdisc del dev "$IFACE" clsact 2>/dev/null || true
         if ! tc qdisc add dev "$IFACE" handle ffff: ingress 2>/dev/null; then
@@ -268,10 +309,10 @@ apply_limits() {
         fi
     fi
 
-    # 3. 入方向限速 (ifb_eth0 root)
-    if ! apply_qdisc "$IFB_DEV" "$rate_kbit" "ingress"; then
+    # 3. 出方向限速 (eth0 root)
+    if ! apply_qdisc "$IFACE" "$rate_kbit" "egress" "$mtu"; then
         clear_limits
-        echo "错误: ${IFACE} 入方向限速配置失败" >&2
+        echo "错误: ${IFACE} 出方向限速配置失败" >&2
         return 1
     fi
 
@@ -343,7 +384,9 @@ get_live_rate_mbps() {
     fi
 
     if grep -q 'qdisc htb ' <<< "$qdisc_out"; then
-        raw_rate="$(tc class show dev "$dev" 2>/dev/null | awk '$2=="htb" && $3=="1:10" {for (i=1; i<=NF; i++) if ($i=="rate") {print $(i+1); exit}}')"
+        local class_out
+        class_out="$(tc class show dev "$dev" 2>/dev/null || true)"
+        raw_rate="$(awk '$2=="htb" && $3=="1:10" {for (i=1; i<=NF; i++) if ($i=="rate") {print $(i+1); exit}}' <<< "$class_out")"
         if [[ -n "$raw_rate" ]]; then
             format_tc_rate_to_mbps "$raw_rate"
             return 0
@@ -351,6 +394,30 @@ get_live_rate_mbps() {
     fi
 
     echo "未限速"
+}
+
+get_live_summary() {
+    if [[ ! -d "/sys/class/net/${IFACE}" ]]; then
+        echo "网卡 ${IFACE} 不存在"
+        return 0
+    fi
+    local eg_rate ig_rate
+    eg_rate="$(get_live_rate_mbps "$IFACE")"
+    if has_ingress_redirect; then
+        ig_rate="$(get_live_rate_mbps "$IFB_DEV")"
+    else
+        ig_rate="未限速"
+    fi
+
+    if [[ "$eg_rate" == "$ig_rate" ]]; then
+        if [[ "$eg_rate" == "未限速" ]]; then
+            echo "未限速"
+        else
+            echo "${eg_rate} (入/出相同，已生效)"
+        fi
+    else
+        echo "出向 ${eg_rate} / 入向 ${ig_rate}"
+    fi
 }
 
 show_current_limit() {
@@ -368,8 +435,7 @@ show_current_limit() {
     else
         local eg_rate ig_rate
         eg_rate="$(get_live_rate_mbps "$IFACE")"
-        if [[ -d "/sys/class/net/${IFB_DEV}" ]] &&
-           tc filter show dev "$IFACE" ingress 2>/dev/null | grep -Fq " ${IFB_DEV})"; then
+        if has_ingress_redirect; then
             ig_rate="$(get_live_rate_mbps "$IFB_DEV")"
         else
             ig_rate="未限速"
@@ -400,7 +466,7 @@ action_set_limit() {
         return 0
     fi
 
-    if ! apply_limits "$PARSED_KBIT" 3; then
+    if ! apply_limits "$PARSED_KBIT" 3 0; then
         return 0
     fi
 
@@ -411,27 +477,43 @@ action_set_limit() {
     fi
     write_config "$PARSED_MBPS" "$PARSED_KBIT" "$origin"
 
+    local persist_ok=0
     if has_systemd; then
         install_shortcut 1
         if [[ -x "$INSTALL_PATH" ]]; then
-            ensure_service_file
-            systemctl enable "$SERVICE_NAME" >/dev/null 2>&1
-            if ! systemctl is-active --quiet "$SERVICE_NAME"; then
-                systemctl start "$SERVICE_NAME"
+            if ensure_service_file && systemctl enable "$SERVICE_NAME" >/dev/null 2>&1; then
+                if systemctl is-active --quiet "$SERVICE_NAME" || systemctl start "$SERVICE_NAME" >/dev/null 2>&1; then
+                    persist_ok=1
+                fi
             fi
         fi
     fi
 
-    echo "已设置 ${IFACE} 全局入/出限速: ${PARSED_MBPS} Mbps (重启后自动保留)。"
+    if [[ "$persist_ok" == "1" ]]; then
+        echo "已设置 ${IFACE} 全局入/出限速: ${PARSED_MBPS} Mbps (重启后自动保留)。"
+    else
+        echo "已设置 ${IFACE} 全局入/出限速: ${PARSED_MBPS} Mbps。"
+        echo "警告: 开机自启服务配置失败或系统无 systemd，重启后可能不会自动恢复。" >&2
+    fi
 }
 
 action_uninstall() {
     read_config
 
+    local service_wants="/etc/systemd/system/multi-user.target.wants/${SERVICE_NAME}"
     local -a files_to_remove=()
-    [[ -e "$CONFIG_FILE" ]] && files_to_remove+=("$CONFIG_FILE")
-    [[ -e "$SERVICE_FILE" ]] && files_to_remove+=("$SERVICE_FILE")
-    [[ -e "$INSTALL_PATH" ]] && files_to_remove+=("$INSTALL_PATH")
+    if [[ -e "$CONFIG_FILE" || -L "$CONFIG_FILE" ]]; then
+        files_to_remove+=("$CONFIG_FILE")
+    fi
+    if [[ -e "$SERVICE_FILE" || -L "$SERVICE_FILE" ]]; then
+        files_to_remove+=("$SERVICE_FILE")
+    fi
+    if [[ -L "$service_wants" ]]; then
+        files_to_remove+=("$service_wants")
+    fi
+    if is_our_script "$INSTALL_PATH" || [[ -L "$INSTALL_PATH" && ! -e "$INSTALL_PATH" ]]; then
+        files_to_remove+=("$INSTALL_PATH")
+    fi
 
     local origin_to_remove=""
     if [[ -n "$CFG_ORIGIN_SCRIPT" && "$CFG_ORIGIN_SCRIPT" != "$INSTALL_PATH" ]] && is_our_script "$CFG_ORIGIN_SCRIPT"; then
@@ -455,6 +537,7 @@ action_uninstall() {
 
     local confirm=""
     read -r -p "确认删除全部相关文件与操作? [y/N]: " confirm || return 0
+    confirm="${confirm//[[:space:]]/}"
     if [[ "${confirm,,}" != "y" ]]; then
         echo "已取消。"
         return 0
@@ -467,14 +550,14 @@ action_uninstall() {
     clear_limits
 
     if has_systemd; then
-        rm -f "$SERVICE_FILE"
+        rm -f "$SERVICE_FILE" "$service_wants"
         systemctl daemon-reload >/dev/null 2>&1 || true
         systemctl reset-failed "$SERVICE_NAME" >/dev/null 2>&1 || true
     fi
 
     echo "已清除全部限速操作并删除所有相关文件。"
     {
-        rm -f "$CONFIG_FILE" "$SERVICE_FILE" "$INSTALL_PATH"
+        rm -f "$CONFIG_FILE" "$SERVICE_FILE" "$service_wants"
         if (( ${#files_to_remove[@]} > 0 )); then
             rm -f "${files_to_remove[@]}"
         fi
@@ -485,12 +568,13 @@ action_uninstall() {
 interactive_menu() {
     while true; do
         read_config
+        local live_summary
+        live_summary="$(get_live_summary)"
         echo ""
         echo "======== Debian 12 全局限速 (${IFACE}) ========"
-        if [[ -n "$CFG_RATE_MBPS" ]]; then
-            echo "当前限速: ${CFG_RATE_MBPS} Mbps (入/出相同)"
-        else
-            echo "当前限速: 未设置"
+        echo "当前状态: ${live_summary}"
+        if [[ -n "$CFG_RATE_MBPS" && "$live_summary" == "未限速" ]]; then
+            echo "已存配置: ${CFG_RATE_MBPS} Mbps (当前未生效)"
         fi
         echo "--------------------------------------------"
         echo "1. 设置全局限速数值"
@@ -501,6 +585,7 @@ interactive_menu() {
 
         local choice=""
         read -r -p "请选择 [0-3]: " choice || exit 0
+        choice="${choice//[[:space:]]/}"
         case "$choice" in
             1) action_set_limit ;;
             2) show_current_limit ;;
@@ -513,16 +598,17 @@ interactive_menu() {
 
 main() {
     require_root "$@"
-    check_dependencies
 
     case "${1:-}" in
         --apply)
-            apply_limits "" 30 || exit 1
+            check_dependencies 0
+            apply_limits "" 30 1 || exit 1
             ;;
         --clear)
             clear_limits
             ;;
         "")
+            check_dependencies 1
             install_shortcut 0
             interactive_menu
             ;;
