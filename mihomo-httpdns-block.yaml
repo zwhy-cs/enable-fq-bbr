@@ -1,0 +1,152 @@
+# Mihomo (Windows 11) HTTPDNS 精简稳定拦截规则集 (behavior: classical)
+# 覆盖应用：哔哩哔哩、美团、微博、微信、抖音 + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
+# 特性：零 MITM、双栈 IPv4/IPv6 全覆盖、全量 IP 附带 no-resolve、精准放行 53 端口公共 DNS 与公共 DoH、快速回退系统 DNS
+#
+# ==================== 接入方式 (复制到你的 mihomo 配置中) ====================
+# 1. 开启 sniffer (等价于 Surge 的 extended-matching，确保直连共享 IP 携带 SNI/Host 时也能命中域名规则)：
+# sniffer:
+#   enable: true
+#   force-dns-mapping: true
+#   parse-pure-ip: true
+#   override-destination: false
+#   sniff:
+#     HTTP:
+#       ports: [80, 8080-8880]
+#     TLS:
+#       ports: [443, 8443]
+#     QUIC:
+#       ports: [443, 8443]
+#
+# 2. 注册规则集 (支持远程订阅或本地文件二选一)：
+# rule-providers:
+#   httpdns-block:
+#     type: http
+#     behavior: classical
+#     format: yaml
+#     url: "https://raw.githubusercontent.com/zwhy-cs/enable-fq-bbr/main/mihomo-httpdns-block.yaml"
+#     path: ./ruleset/mihomo-httpdns-block.yaml
+#     interval: 86400
+#
+# 3. 放在 rules 最顶部 (务必使用 REJECT 而非 REJECT-DROP，并附带 no-resolve 避免触发提前解析与超时卡死)：
+# rules:
+#   - RULE-SET,httpdns-block,REJECT,no-resolve
+#   # ... 你的其他分流规则 ...
+# ==============================================================================
+
+payload:
+  # ==================== 哔哩哔哩 (Bilibili) ====================
+  - DOMAIN,httpdns.bilivideo.com
+  # 自建 P2P / 三网 HTTPDNS 专用 IP (/resolve)
+  # BILI 通用
+  - IP-CIDR,47.101.175.206/32,no-resolve
+  - IP-CIDR,47.100.123.169/32,no-resolve
+  - IP-CIDR,120.46.169.234/32,no-resolve
+  - IP-CIDR,121.36.72.124/32,no-resolve
+  # CMCC
+  - IP-CIDR,116.63.10.135/32,no-resolve
+  - IP-CIDR,122.9.7.134/32,no-resolve
+  - IP-CIDR,117.185.228.108/32,no-resolve
+  - IP-CIDR,117.144.238.29/32,no-resolve
+  # CT
+  - IP-CIDR,122.9.13.79/32,no-resolve
+  - IP-CIDR,122.9.15.129/32,no-resolve
+  - IP-CIDR,101.91.140.224/32,no-resolve
+  - IP-CIDR,101.91.140.124/32,no-resolve
+  # CU
+  - IP-CIDR,114.116.215.110/32,no-resolve
+  - IP-CIDR,116.63.10.31/32,no-resolve
+  - IP-CIDR,112.64.218.119/32,no-resolve
+  - IP-CIDR,112.65.200.117/32,no-resolve
+
+  # ==================== 美团 (Meituan) ====================
+  # 共享网关域名仅按域名拦截，不拦截其 CNAME 指向的共享业务 VIP (inf-wan.vip.meituan.com)
+  - DOMAIN,httpdns.meituan.com
+  - DOMAIN,httpdnsvip.meituan.com
+  - DOMAIN,httpdnsmultiapi.meituan.com
+  - DOMAIN,httpdnsmultiapivip.meituan.com
+  # 现网独立 HTTPDNS 专用 VIP (/fetch 接口，与 api.meituan.com 业务 VIP 物理隔离)
+  - IP-CIDR,103.37.152.97/32,no-resolve
+  - IP-CIDR,203.76.217.49/32,no-resolve
+  - IP-CIDR6,2405:1480:2000:3::5/128,no-resolve
+  # 103.37.155.60 仅拦截 80 端口 (/fetch 明文 HTTPDNS 专用接口)
+  - AND,((IP-CIDR,103.37.155.60/32,no-resolve),(DST-PORT,80))
+
+  # ==================== 微博 (Weibo) ====================
+  # 不拦截 api.weibo.cn 主域，仅拦截专用 HTTPDNS 域名及独立隔离 IP
+  - DOMAIN,dns.weibo.cn
+  - IP-CIDR,39.97.128.148/32,no-resolve
+  - IP-CIDR,39.97.130.51/32,no-resolve
+  - IP-CIDR6,2400:89c0:1053:3::50/128,no-resolve
+  - IP-CIDR6,2400:89c0:1053:3::51/128,no-resolve
+
+  # ==================== 微信 (WeChat / Weixin) ====================
+  # 动态 GSLB 池与 short.weixin.qq.com 同网段，仅按域名配合 sniffer 精准拦截，不封锁动态 IP 与 getcdndns
+  - DOMAIN,dns.weixin.qq.com
+  - DOMAIN,dns.weixin.qq.com.cn
+  - DOMAIN,aedns.weixin.qq.com
+  - DOMAIN,udns.weixin.qq.com
+  - DOMAIN,dns.wechat.com
+
+  # ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
+  # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
+  - DOMAIN,dig.bdurl.net
+  - DOMAIN,dig.zjurl.cn
+  - DOMAIN,httpdns.volcengineapi.com
+  - DOMAIN,httpdns.volces.com
+  - DOMAIN,httpdns.bytedance.com
+  # 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用网段 (CN=101.36.166.16, /q?host= 接口)
+  - IP-CIDR,101.36.166.16/30,no-resolve
+  - IP-CIDR6,2401:be00:0:22::5/128,no-resolve
+
+  # ==================== 依赖的公共云 HTTPDNS ====================
+  # 阿里云 HTTPDNS (B站 191607、微博等实际调用，所有 IP 均经 CN=203.107.1.1 专用证书与 /ss 调度核验)
+  - DOMAIN,httpdns-api.aliyuncs.com
+  - DOMAIN,httpdns-sc.aliyuncs.com
+  - DOMAIN,httpdns.alicdn.com
+  - DOMAIN,httpdns.danuoyi.tbcache.com
+  - DOMAIN-SUFFIX,httpdns.aliyuncs.com
+  - DOMAIN-SUFFIX,aliyunhttpdns.com
+  - IP-CIDR,203.107.1.0/24,no-resolve
+  - IP-CIDR,59.82.96.27/32,no-resolve
+  - IP-CIDR,59.82.96.49/32,no-resolve
+  - IP-CIDR,59.82.99.47/32,no-resolve
+  - IP-CIDR,59.82.99.78/32,no-resolve
+  - IP-CIDR,106.11.25.5/32,no-resolve
+  - IP-CIDR,106.11.25.31/32,no-resolve
+  - IP-CIDR,106.11.25.175/32,no-resolve
+  - IP-CIDR,106.11.25.239/32,no-resolve
+  - IP-CIDR,203.119.204.80/32,no-resolve
+  - IP-CIDR,203.119.204.226/32,no-resolve
+  - IP-CIDR,203.119.206.8/32,no-resolve
+  - IP-CIDR,203.119.206.9/32,no-resolve
+  - IP-CIDR,203.119.206.10/32,no-resolve
+  - IP-CIDR,203.119.238.194/32,no-resolve
+  - IP-CIDR,203.119.238.240/32,no-resolve
+  - IP-CIDR,47.56.119.115/32,no-resolve
+  - IP-CIDR,47.56.234.194/32,no-resolve
+  - IP-CIDR,47.74.222.190/32,no-resolve
+  - IP-CIDR,161.117.200.122/32,no-resolve
+  - IP-CIDR6,2401:b180:2000:20::10/128,no-resolve
+  - IP-CIDR6,2401:b180:2000:30::1c/128,no-resolve
+  - IP-CIDR6,2401:b180:7001::31b/128,no-resolve
+  - IP-CIDR6,2401:b180:7001::31d/128,no-resolve
+  - IP-CIDR6,2408:4003:1f40::1af/128,no-resolve
+  - IP-CIDR6,2408:4003:1f40::30a/128,no-resolve
+  - IP-CIDR6,240b:4000:f10::178/128,no-resolve
+  - IP-CIDR6,240b:4000:f10::188/128,no-resolve
+
+  # 腾讯云 / DNSPod HTTPDNS (覆盖美团、微信生态 MSDKDns v4.5+ 内部调度集群)
+  - DOMAIN-SUFFIX,httpdns.pro
+  - DOMAIN-SUFFIX,httpdns.qcloud.com
+  # 119.29.29.86-99 与 119.28.28.86-99 专用 HTTPDNS 集群精确聚合
+  - IP-CIDR,119.29.29.86/31,no-resolve
+  - IP-CIDR,119.29.29.88/29,no-resolve
+  - IP-CIDR,119.29.29.96/30,no-resolve
+  - IP-CIDR,119.28.28.86/31,no-resolve
+  - IP-CIDR,119.28.28.88/29,no-resolve
+  - IP-CIDR,119.28.28.96/30,no-resolve
+  - IP-CIDR,43.132.43.43/32,no-resolve
+  - IP-CIDR,43.132.55.55/32,no-resolve
+  # 119.29.29.29 与 119.28.28.28 仅拦截 80/443 (HTTPDNS)，放行 53 端口公共 DNS (且不拦截 1.12.12.12/120.53.53.53 公共 DoH)
+  - AND,((IP-CIDR,119.29.29.29/32,no-resolve),(DST-PORT,80/443))
+  - AND,((IP-CIDR,119.28.28.28/32,no-resolve),(DST-PORT,80/443))

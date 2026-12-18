@@ -1,0 +1,124 @@
+#!name=HTTPDNS Block (精简稳定版)
+#!desc=无 MITM 精准拦截哔哩哔哩、美团、微博、微信、抖音及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS，采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS、不卡顿不误伤。
+#!system=ios
+
+[Rule]
+# ==================== 哔哩哔哩 (Bilibili) ====================
+DOMAIN,httpdns.bilivideo.com,REJECT-NO-DROP,extended-matching,pre-matching
+# 自建 P2P / 三网 HTTPDNS 专用 IP (/resolve)
+# BILI 通用
+IP-CIDR,47.101.175.206/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.100.123.169/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,120.46.169.234/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,121.36.72.124/32,REJECT-NO-DROP,no-resolve,pre-matching
+# CMCC
+IP-CIDR,116.63.10.135/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,122.9.7.134/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,117.185.228.108/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,117.144.238.29/32,REJECT-NO-DROP,no-resolve,pre-matching
+# CT
+IP-CIDR,122.9.13.79/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,122.9.15.129/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,101.91.140.224/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,101.91.140.124/32,REJECT-NO-DROP,no-resolve,pre-matching
+# CU
+IP-CIDR,114.116.215.110/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,116.63.10.31/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,112.64.218.119/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,112.65.200.117/32,REJECT-NO-DROP,no-resolve,pre-matching
+
+# ==================== 美团 (Meituan) ====================
+# 共享网关域名仅按域名拦截，不拦截其 CNAME 指向的共享业务 VIP (inf-wan.vip.meituan.com)
+DOMAIN,httpdns.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdnsvip.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdnsmultiapi.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdnsmultiapivip.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
+# 现网独立 HTTPDNS 专用 VIP (/fetch 接口，与 api.meituan.com 业务 VIP 物理隔离)
+IP-CIDR,103.37.152.97/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.76.217.49/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2405:1480:2000:3::5/128,REJECT-NO-DROP,no-resolve,pre-matching
+# 103.37.155.60 仅拦截 80 端口 (/fetch 明文 HTTPDNS 专用接口)
+AND,((IP-CIDR,103.37.155.60/32,no-resolve),(DEST-PORT,80)),REJECT-NO-DROP,pre-matching
+
+# ==================== 微博 (Weibo) ====================
+# 不拦截 api.weibo.cn 主域，明文 /httpdns/config 由底部 URL-REGEX 无需 MITM 精准拦截
+DOMAIN,dns.weibo.cn,REJECT-NO-DROP,extended-matching,pre-matching
+IP-CIDR,39.97.128.148/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,39.97.130.51/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2400:89c0:1053:3::50/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2400:89c0:1053:3::51/128,REJECT-NO-DROP,no-resolve,pre-matching
+
+# ==================== 微信 (WeChat / Weixin) ====================
+# 动态 GSLB 池与 short.weixin.qq.com 同网段，仅按域名精准拦截，不封锁动态 IP 与 getcdndns (CDN authkey)
+DOMAIN,dns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dns.weixin.qq.com.cn,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,aedns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,udns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dns.wechat.com,REJECT-NO-DROP,extended-matching,pre-matching
+
+# ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
+# 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
+DOMAIN,dig.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dig.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns.volcengineapi.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns.volces.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns.bytedance.com,REJECT-NO-DROP,extended-matching,pre-matching
+# 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用网段 (CN=101.36.166.16, /q?host= 接口)
+IP-CIDR,101.36.166.16/30,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2401:be00:0:22::5/128,REJECT-NO-DROP,no-resolve,pre-matching
+
+# ==================== 依赖的公共云 HTTPDNS ====================
+# 阿里云 HTTPDNS (B站 191607、微博等实际调用，所有 IP 均经 CN=203.107.1.1 专用证书与 /ss 调度核验)
+DOMAIN,httpdns-api.aliyuncs.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns-sc.aliyuncs.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns.alicdn.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns.danuoyi.tbcache.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN-SUFFIX,httpdns.aliyuncs.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN-SUFFIX,aliyunhttpdns.com,REJECT-NO-DROP,extended-matching,pre-matching
+IP-CIDR,203.107.1.0/24,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,59.82.96.27/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,59.82.96.49/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,59.82.99.47/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,59.82.99.78/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.11.25.5/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.11.25.31/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.11.25.175/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.11.25.239/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.204.80/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.204.226/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.206.8/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.206.9/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.206.10/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.238.194/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,203.119.238.240/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.56.119.115/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.56.234.194/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.74.222.190/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,161.117.200.122/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2401:b180:2000:20::10/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2401:b180:2000:30::1c/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2401:b180:7001::31b/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2401:b180:7001::31d/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2408:4003:1f40::1af/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,2408:4003:1f40::30a/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,240b:4000:f10::178/128,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR6,240b:4000:f10::188/128,REJECT-NO-DROP,no-resolve,pre-matching
+
+# 腾讯云 / DNSPod HTTPDNS (覆盖美团、微信生态 MSDKDns v4.5+ 内部调度集群)
+DOMAIN-SUFFIX,httpdns.pro,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN-SUFFIX,httpdns.qcloud.com,REJECT-NO-DROP,extended-matching,pre-matching
+# 119.29.29.86-99 与 119.28.28.86-99 专用 HTTPDNS 集群精确聚合
+IP-CIDR,119.29.29.86/31,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,119.29.29.88/29,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,119.29.29.96/30,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,119.28.28.86/31,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,119.28.28.88/29,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,119.28.28.96/30,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,43.132.43.43/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,43.132.55.55/32,REJECT-NO-DROP,no-resolve,pre-matching
+# 119.29.29.29 与 119.28.28.28 仅拦截 80/443 (HTTPDNS)，放行 53 端口公共 DNS (且不拦截 1.12.12.12/120.53.53.53 公共 DoH)
+AND,((OR,((IP-CIDR,119.29.29.29/32,no-resolve),(IP-CIDR,119.28.28.28/32,no-resolve))),(OR,((DEST-PORT,80),(DEST-PORT,443)))),REJECT-NO-DROP,pre-matching
+
+# ==================== 明文 HTTP 路径精准拦截 (无需 MITM) ====================
+# 微博共享主域 api.weibo.cn 上的明文 HTTPDNS 配置下发接口
+URL-REGEX,^http://api\.weibo\.cn/(2/)?httpdns/config,REJECT-NO-DROP,extended-matching
