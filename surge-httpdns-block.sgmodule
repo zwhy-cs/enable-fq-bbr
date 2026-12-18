@@ -1,5 +1,5 @@
 #!name=HTTPDNS Block (精简稳定版)
-#!desc=无 MITM 精准拦截哔哩哔哩、美团、微博、微信、抖音及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS，采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS、不卡顿不误伤。
+#!desc=无 MITM 精准拦截中国大陆哔哩哔哩、美团、微博、微信、抖音、小红书及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS，采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS、不卡顿不误伤。
 #!system=ios
 
 [Rule]
@@ -37,8 +37,10 @@ DOMAIN,httpdns.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdnsvip.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdnsmultiapi.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdnsmultiapivip.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
-# 现网独立 HTTPDNS 专用 VIP (/fetch 接口，与 api.meituan.com 业务 VIP 物理隔离)
+# 现网独立 HTTPDNS 专用 VIP (/fetch 接口，经三网 ECS 与业务 VIP 隔离核验)
 IP-CIDR,103.37.152.97/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,103.37.152.224/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.55.217.56/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,203.76.217.49/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2405:1480:2000:3::5/128,REJECT-NO-DROP,no-resolve,pre-matching
 # 103.37.155.60 仅拦截 80 端口 (/fetch 明文 HTTPDNS 专用接口)
@@ -49,6 +51,7 @@ AND,((IP-CIDR,103.37.155.60/32,no-resolve),(DEST-PORT,80)),REJECT-NO-DROP,pre-ma
 DOMAIN,dns.weibo.cn,REJECT-NO-DROP,extended-matching,pre-matching
 IP-CIDR,39.97.128.148/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,39.97.130.51/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,111.13.134.172/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2400:89c0:1053:3::50/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2400:89c0:1053:3::51/128,REJECT-NO-DROP,no-resolve,pre-matching
 
@@ -69,6 +72,11 @@ DOMAIN,httpdns.bytedance.com,REJECT-NO-DROP,extended-matching,pre-matching
 # 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用网段 (CN=101.36.166.16, /q?host= 接口)
 IP-CIDR,101.36.166.16/30,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2401:be00:0:22::5/128,REJECT-NO-DROP,no-resolve,pre-matching
+
+# ==================== 小红书 (Xiaohongshu) ====================
+# 现网自建 HTTPDNS 域名 (/dns?host= 接口，返回 ips_v4/ips_v6)
+# 其解析 IP (212.129.231.32) 与 live/miniprogram/cdn.xiaohongshu.com 共享网关，严禁按 IP 封锁；不拦截未证实为 HTTPDNS 的 gslb.xiaohongshu.com
+DOMAIN,httpdns.xiaohongshu.com,REJECT-NO-DROP,extended-matching,pre-matching
 
 # ==================== 依赖的公共云 HTTPDNS ====================
 # 阿里云 HTTPDNS (B站 191607、微博等实际调用，所有 IP 均经 CN=203.107.1.1 专用证书与 /ss 调度核验)
