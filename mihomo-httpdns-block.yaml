@@ -42,6 +42,10 @@ payload:
   - IP-CIDR,47.100.123.169/32,no-resolve
   - IP-CIDR,120.46.169.234/32,no-resolve
   - IP-CIDR,121.36.72.124/32,no-resolve
+  - IP-CIDR,139.196.30.207/32,no-resolve
+  - IP-CIDR,120.55.163.6/32,no-resolve
+  - IP-CIDR,123.249.22.118/32,no-resolve
+  - IP-CIDR,124.70.45.26/32,no-resolve
   # CMCC
   - IP-CIDR,116.63.10.135/32,no-resolve
   - IP-CIDR,122.9.7.134/32,no-resolve
@@ -85,7 +89,6 @@ payload:
   - DOMAIN,dns.weixin.qq.com.cn
   - DOMAIN,aedns.weixin.qq.com
   - DOMAIN,udns.weixin.qq.com
-  - DOMAIN,dns.wechat.com
 
   # ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
   # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
@@ -122,18 +125,12 @@ payload:
   - IP-CIDR,203.119.206.10/32,no-resolve
   - IP-CIDR,203.119.238.194/32,no-resolve
   - IP-CIDR,203.119.238.240/32,no-resolve
-  - IP-CIDR,47.56.119.115/32,no-resolve
-  - IP-CIDR,47.56.234.194/32,no-resolve
-  - IP-CIDR,47.74.222.190/32,no-resolve
-  - IP-CIDR,161.117.200.122/32,no-resolve
   - IP-CIDR6,2401:b180:2000:20::10/128,no-resolve
   - IP-CIDR6,2401:b180:2000:30::1c/128,no-resolve
   - IP-CIDR6,2401:b180:7001::31b/128,no-resolve
   - IP-CIDR6,2401:b180:7001::31d/128,no-resolve
   - IP-CIDR6,2408:4003:1f40::1af/128,no-resolve
   - IP-CIDR6,2408:4003:1f40::30a/128,no-resolve
-  - IP-CIDR6,240b:4000:f10::178/128,no-resolve
-  - IP-CIDR6,240b:4000:f10::188/128,no-resolve
 
   # 腾讯云 / DNSPod HTTPDNS (覆盖美团、微信生态 MSDKDns v4.5+ 内部调度集群)
   - DOMAIN-SUFFIX,httpdns.pro

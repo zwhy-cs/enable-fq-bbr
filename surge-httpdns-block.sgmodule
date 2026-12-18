@@ -11,6 +11,10 @@ IP-CIDR,47.101.175.206/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,47.100.123.169/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,120.46.169.234/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,121.36.72.124/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,139.196.30.207/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,120.55.163.6/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,123.249.22.118/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,124.70.45.26/32,REJECT-NO-DROP,no-resolve,pre-matching
 # CMCC
 IP-CIDR,116.63.10.135/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,122.9.7.134/32,REJECT-NO-DROP,no-resolve,pre-matching
@@ -54,7 +58,6 @@ DOMAIN,dns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dns.weixin.qq.com.cn,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,aedns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,udns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN,dns.wechat.com,REJECT-NO-DROP,extended-matching,pre-matching
 
 # ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
 # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
@@ -91,18 +94,12 @@ IP-CIDR,203.119.206.9/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,203.119.206.10/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,203.119.238.194/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,203.119.238.240/32,REJECT-NO-DROP,no-resolve,pre-matching
-IP-CIDR,47.56.119.115/32,REJECT-NO-DROP,no-resolve,pre-matching
-IP-CIDR,47.56.234.194/32,REJECT-NO-DROP,no-resolve,pre-matching
-IP-CIDR,47.74.222.190/32,REJECT-NO-DROP,no-resolve,pre-matching
-IP-CIDR,161.117.200.122/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2401:b180:2000:20::10/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2401:b180:2000:30::1c/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2401:b180:7001::31b/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2401:b180:7001::31d/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2408:4003:1f40::1af/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2408:4003:1f40::30a/128,REJECT-NO-DROP,no-resolve,pre-matching
-IP-CIDR6,240b:4000:f10::178/128,REJECT-NO-DROP,no-resolve,pre-matching
-IP-CIDR6,240b:4000:f10::188/128,REJECT-NO-DROP,no-resolve,pre-matching
 
 # 腾讯云 / DNSPod HTTPDNS (覆盖美团、微信生态 MSDKDns v4.5+ 内部调度集群)
 DOMAIN-SUFFIX,httpdns.pro,REJECT-NO-DROP,extended-matching,pre-matching
