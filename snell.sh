@@ -2,6 +2,7 @@
 # snell-v6-manager-script
 # Snell v6 部署与管理脚本
 # 目标环境: Debian 12, 单网卡 eth0, systemd 托管 + reboot 后自启
+# 固定配置: listen=0.0.0.0:<port>, mode=default, dns-ip-preference=ipv4-only, dns=8.8.8.8,8.8.4.4
 # 参考文档:
 #   - https://kb.nssurge.com/surge-knowledge-base/release-notes/snell
 #   - https://nssurge.com/blog/snell-v6/
@@ -15,6 +16,7 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${ORIG
 
 readonly SNELL_FALLBACK_VERSION="6.0.0"
 readonly SNELL_RELEASE_NOTES_MD="https://kb.nssurge.com/surge-knowledge-base/release-notes/snell.md"
+readonly SCRIPT_RAW_URL="https://raw.githubusercontent.com/zwhy-cs/enable-fq-bbr/main/snell.sh"
 readonly SNELL_BIN="/usr/local/bin/snell-server"
 readonly SNELL_CONF_DIR="/etc/snell"
 readonly SNELL_CONF="/etc/snell/snell-server.conf"
@@ -24,6 +26,20 @@ readonly SNELL_USER="snell"
 readonly NET_IFACE="eth0"
 readonly SHORTCUT_BIN="/usr/local/bin/s"
 readonly SCRIPT_MARKER="# snell-v6-manager-script"
+
+# 固定服务端配置
+readonly FIXED_MODE="default"
+readonly FIXED_DNS_IP_PREF="ipv4-only"
+readonly FIXED_DNS="8.8.8.8,8.8.4.4"
+
+# 彻底删除后通知主循环退出的专用状态码
+readonly RC_PURGE_EXIT=42
+
+# 记录脚本启动时的原始脚本路径（用于彻底删除时可选清理本地副本）
+INVOKED_SCRIPT_REAL=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" && -r "${BASH_SOURCE[0]}" ]]; then
+  INVOKED_SCRIPT_REAL="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+fi
 
 TMP_DIR=""
 cleanup() {
@@ -71,28 +87,40 @@ require_root() {
 
 install_shortcut() {
   local src="${BASH_SOURCE[0]:-}"
-  if [[ -z "${src}" || ! -f "${src}" || ! -r "${src}" ]]; then
-    if [[ -f "${SHORTCUT_BIN}" ]] && grep -qF "${SCRIPT_MARKER}" "${SHORTCUT_BIN}" 2>/dev/null; then
+  local tmp_short=""
+
+  # 情况 1: 已从 /usr/local/bin/s 独立实体文件启动
+  if [[ -n "${src}" && -f "${src}" && -r "${src}" ]]; then
+    local src_real
+    src_real="$(readlink -f "${src}" 2>/dev/null || echo "${src}")"
+    if [[ "${src_real}" == "${SHORTCUT_BIN}" && ! -L "${SHORTCUT_BIN}" ]]; then
       return 0
     fi
-    warn "当前以管道/非文件方式运行，请将脚本保存为本地文件后执行一次以注册快捷命令 s。"
-    return 0
+    install -d -m 0755 /usr/local/bin
+    tmp_short="$(mktemp /usr/local/bin/.s.XXXXXX)"
+    tr -d '\r' < "${src_real}" > "${tmp_short}"
+  else
+    # 情况 2: 通过 bash <(curl ...) 或管道启动
+    if [[ -f "${SHORTCUT_BIN}" && ! -L "${SHORTCUT_BIN}" ]] && grep -qF "${SCRIPT_MARKER}" "${SHORTCUT_BIN}" 2>/dev/null; then
+      return 0
+    fi
+    if command -v curl >/dev/null 2>&1; then
+      install -d -m 0755 /usr/local/bin
+      tmp_short="$(mktemp /usr/local/bin/.s.XXXXXX)"
+      if curl -fsSL --connect-timeout 5 --max-time 15 "${SCRIPT_RAW_URL}" 2>/dev/null | tr -d '\r' > "${tmp_short}" \
+        && grep -qF "${SCRIPT_MARKER}" "${tmp_short}" 2>/dev/null; then
+        :
+      else
+        rm -f "${tmp_short}"
+        warn "无法从远端自动拉取脚本以注册快捷命令 s，请保存为本地文件后执行一次。"
+        return 0
+      fi
+    else
+      warn "当前以非文件方式运行且缺少 curl，将在安装依赖后注册快捷命令 s。"
+      return 0
+    fi
   fi
 
-  local src_real
-  src_real="$(readlink -f "${src}" 2>/dev/null || echo "${src}")"
-
-  # 已从 /usr/local/bin/s 独立实体文件自身启动
-  if [[ "${src_real}" == "${SHORTCUT_BIN}" && ! -L "${SHORTCUT_BIN}" ]]; then
-    return 0
-  fi
-
-  install -d -m 0755 /usr/local/bin
-
-  # 准备去除潜在 CRLF 的干净临时副本
-  local tmp_short
-  tmp_short="$(mktemp /usr/local/bin/.s.XXXXXX)"
-  tr -d '\r' < "${src_real}" > "${tmp_short}"
   chown root:root "${tmp_short}"
   chmod 0755 "${tmp_short}"
 
@@ -201,7 +229,7 @@ ensure_snell_user() {
 resolve_snell_v6_version() {
   local arch="$1"
   local md="" latest=""
-  md="$(curl -fsSL --connect-timeout 3 --max-time 5 "${SNELL_RELEASE_NOTES_MD}" 2>/dev/null || true)"
+  md="$(curl -4fsSL --connect-timeout 3 --max-time 5 "${SNELL_RELEASE_NOTES_MD}" 2>/dev/null || curl -fsSL --connect-timeout 3 --max-time 5 "${SNELL_RELEASE_NOTES_MD}" 2>/dev/null || true)"
   if [[ -n "${md}" ]]; then
     latest="$(grep -Eo "snell-server-v6\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?-linux-${arch}\.zip" <<< "${md}" \
       | head -n1 \
@@ -251,7 +279,8 @@ stage_snell_binary() {
 
   [[ -n "${TMP_DIR}" && -d "${TMP_DIR}" ]] || TMP_DIR="$(mktemp -d)"
   info "正在下载官方二进制: ${url}"
-  if ! curl -fsSL --retry 3 --connect-timeout 15 -o "${TMP_DIR}/snell.zip" "${url}"; then
+  if ! curl -4fsSL --retry 3 --connect-timeout 15 -o "${TMP_DIR}/snell.zip" "${url}" \
+    && ! curl -fsSL --retry 3 --connect-timeout 15 -o "${TMP_DIR}/snell.zip" "${url}"; then
     err "下载失败: ${url}"
     return 1
   fi
@@ -317,56 +346,6 @@ is_valid_ipv4() {
   return 0
 }
 
-# 严格对齐 POSIX inet_pton(AF_INET6) 规则的纯 Bash IPv6 字面量校验
-_count_ipv6_part_groups() {
-  local part="$1" allow_v4_tail="$2"
-  if [[ -z "${part}" ]]; then
-    echo "0"
-    return 0
-  fi
-  [[ "${part}" == :* || "${part}" == *: ]] && return 1
-
-  local IFS=':'
-  local -a segs=()
-  read -r -a segs <<< "${part}"
-  local idx count=0 total="${#segs[@]}" seg
-  for (( idx = 0; idx < total; idx++ )); do
-    seg="${segs[$idx]}"
-    [[ -z "${seg}" ]] && return 1
-    if (( allow_v4_tail == 1 && idx == total - 1 )) && [[ "${seg}" == *.* ]]; then
-      is_valid_ipv4 "${seg}" || return 1
-      count=$(( count + 2 ))
-    else
-      [[ "${seg}" =~ ^[0-9a-fA-F]{1,4}$ ]] || return 1
-      count=$(( count + 1 ))
-    fi
-  done
-  echo "${count}"
-}
-
-is_valid_ipv6() {
-  local ip="$1"
-  [[ -z "${ip}" ]] && return 1
-  [[ "${ip}" == *":::"* ]] && return 1
-  local without_dc="${ip/::/}"
-  [[ "${without_dc}" == *"::"* ]] && return 1
-
-  if [[ "${ip}" == *"::"* ]]; then
-    local left="${ip%%::*}"
-    local right="${ip#*::}"
-    local lc rc
-    lc="$(_count_ipv6_part_groups "${left}" 0)" || return 1
-    rc="$(_count_ipv6_part_groups "${right}" 1)" || return 1
-    (( lc + rc <= 7 )) || return 1
-    return 0
-  else
-    local gc
-    gc="$(_count_ipv6_part_groups "${ip}" 1)" || return 1
-    (( gc == 8 )) || return 1
-    return 0
-  fi
-}
-
 get_iface_ipv4() {
   command -v ip >/dev/null 2>&1 || return 1
   [[ -d "/sys/class/net/${NET_IFACE}" ]] || return 1
@@ -391,15 +370,11 @@ detect_public_ipv4() {
       echo "${iface_ip}"
       return 0
     fi
-    # 网卡存在但未配置任何 IPv4（纯 IPv6 环境）时跳过无效的外部 IPv4 探测
-    if [[ -z "${iface_ip}" ]] && command -v ip >/dev/null 2>&1; then
-      return 1
-    fi
   fi
 
   if command -v curl >/dev/null 2>&1; then
     local curl_iface=()
-    if (( has_iface == 1 )); then
+    if (( has_iface == 1 )) && [[ -n "${iface_ip}" ]]; then
       curl_iface=(--interface "${NET_IFACE}")
     fi
 
@@ -419,33 +394,6 @@ detect_public_ipv4() {
     return 0
   fi
   return 1
-}
-
-detect_public_ipv6() {
-  command -v ip >/dev/null 2>&1 || return 1
-  [[ -d "/sys/class/net/${NET_IFACE}" ]] || return 1
-
-  local ipv6=""
-  # 过滤临时隐私地址、已过期(deprecated)、DAD 未完成(tentative/dadfailed)、ULA(fc00::/7) 与链路本地(fe80::/10)
-  ipv6="$(ip -6 -o addr show dev "${NET_IFACE}" scope global -temporary -deprecated -tentative -dadfailed 2>/dev/null \
-    | awk '{print $4}' | cut -d/ -f1 \
-    | grep -Eiv '^(fc[0-9a-f]{0,2}:|fd[0-9a-f]{0,2}:|fe[89ab][0-9a-f]:)' \
-    | head -n1 || true)"
-
-  if [[ -n "${ipv6}" ]] && is_valid_ipv6 "${ipv6}"; then
-    echo "${ipv6}"
-    return 0
-  fi
-  return 1
-}
-
-ipv6_socket_available() {
-  [[ -r /proc/sys/net/ipv6/conf/all/disable_ipv6 ]] || return 1
-  [[ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6)" == "0" ]] || return 1
-  if [[ -r "/proc/sys/net/ipv6/conf/${NET_IFACE}/disable_ipv6" ]]; then
-    [[ "$(cat "/proc/sys/net/ipv6/conf/${NET_IFACE}/disable_ipv6")" == "0" ]] || return 1
-  fi
-  return 0
 }
 
 is_port_in_use_by_other() {
@@ -486,69 +434,21 @@ generate_psk() {
   echo "${psk:0:32}"
 }
 
-# 校验并规范化逗号分隔的自定义 DNS 列表（防止 snell-server 因非法 IP 字面量触发 SIGABRT）
-normalize_and_validate_dns_list() {
-  local raw="$1"
-  raw="${raw//[[:space:]]/}"
-  # 去除首尾多余逗号
-  while [[ "${raw}" == ,* ]]; do raw="${raw#,}"; done
-  while [[ "${raw}" == *, ]]; do raw="${raw%,}"; done
-  if [[ -z "${raw}" ]]; then
-    echo ""
-    return 0
-  fi
-
-  local IFS=','
-  local -a items=() normalized=()
-  read -r -a items <<< "${raw}"
-  local item clean_item
-  for item in "${items[@]}"; do
-    [[ -z "${item}" ]] && continue
-    clean_item="${item}"
-    # 若用户误为 IPv6 加上方括号 [2606:4700:4700::1111]，自动剥离（snell-server dns 参数要求纯 IP 字面量）
-    if [[ "${clean_item}" == \[*\] ]]; then
-      clean_item="${clean_item#\[}"
-      clean_item="${clean_item%\]}"
-    fi
-    if ! is_valid_ipv4 "${clean_item}" && ! is_valid_ipv6 "${clean_item}"; then
-      err "无效的 DNS 服务器 IP 字面量: ${item}（Snell 仅支持纯 IPv4/IPv6 地址，不支持域名或 DoH URL）"
-      return 1
-    fi
-    normalized+=("${clean_item}")
-  done
-
-  if (( ${#normalized[@]} == 0 )); then
-    echo ""
-    return 0
-  fi
-
-  local out="" i
-  for (( i = 0; i < ${#normalized[@]}; i++ )); do
-    (( i > 0 )) && out+=","
-    out+="${normalized[$i]}"
-  done
-  echo "${out}"
-}
-
 # 解析 /etc/snell/snell-server.conf 到全局变量 CFG_*
 CFG_LISTEN=""
 CFG_PORT=""
 CFG_PSK=""
-CFG_MODE="default"
+CFG_MODE="${FIXED_MODE}"
 CFG_DNS=""
-CFG_DNS_IP_PREF="default"
-CFG_HAS_IPV4_LISTEN=0
-CFG_HAS_IPV6_LISTEN=0
+CFG_DNS_IP_PREF="${FIXED_DNS_IP_PREF}"
 
 load_current_config() {
   CFG_LISTEN=""
   CFG_PORT=""
   CFG_PSK=""
-  CFG_MODE="default"
+  CFG_MODE="${FIXED_MODE}"
   CFG_DNS=""
-  CFG_DNS_IP_PREF="default"
-  CFG_HAS_IPV4_LISTEN=0
-  CFG_HAS_IPV6_LISTEN=0
+  CFG_DNS_IP_PREF="${FIXED_DNS_IP_PREF}"
 
   [[ -f "${SNELL_CONF}" && -r "${SNELL_CONF}" ]] || return 1
 
@@ -563,33 +463,18 @@ load_current_config() {
     val="$(trim_spaces "${line#*=}")"
 
     case "${key}" in
-      listen)                         CFG_LISTEN="${val}" ;;
-      psk)                            CFG_PSK="${val}" ;;
-      mode)                           CFG_MODE="${val}" ;;
-      dns)                            CFG_DNS="${val}" ;;
+      listen)                           CFG_LISTEN="${val}" ;;
+      psk)                              CFG_PSK="${val}" ;;
+      mode)                             CFG_MODE="${val}" ;;
+      dns)                              CFG_DNS="${val}" ;;
       dns-ip-preference|ipv-preference) CFG_DNS_IP_PREF="${val}" ;;
     esac
   done < "${SNELL_CONF}"
 
   if [[ -n "${CFG_LISTEN}" ]]; then
-    local IFS=','
-    local -a addrs=()
-    read -r -a addrs <<< "${CFG_LISTEN}"
-    local addr host_part port_part
-    for addr in "${addrs[@]}"; do
-      addr="${addr//[[:space:]]/}"
-      [[ -z "${addr}" ]] && continue
-      port_part="${addr##*:}"
-      host_part="${addr%:*}"
-      if [[ -z "${CFG_PORT}" ]]; then
-        CFG_PORT="${port_part}"
-      fi
-      if [[ "${host_part}" == \[*\] || "${host_part}" == *:* ]]; then
-        CFG_HAS_IPV6_LISTEN=1
-      else
-        CFG_HAS_IPV4_LISTEN=1
-      fi
-    done
+    local first_addr="${CFG_LISTEN%%,*}"
+    first_addr="${first_addr//[[:space:]]/}"
+    CFG_PORT="${first_addr##*:}"
   fi
 
   [[ "${CFG_PORT}" =~ ^[0-9]+$ ]] || return 1
@@ -671,8 +556,24 @@ prompt_ufw_allow() {
   fi
 }
 
+prompt_ufw_delete() {
+  local port="$1"
+  if [[ -n "${port}" ]] && command -v ufw >/dev/null 2>&1; then
+    local ufw_out=""
+    ufw_out="$(ufw status 2>/dev/null || true)"
+    if grep -q "Status: active" <<< "${ufw_out}" && grep -qE "^${port}/tcp([[:space:]]|$)" <<< "${ufw_out}"; then
+      local del_ufw=""
+      read -r -p "检测到 UFW 存在 ${port}/tcp 放行规则，是否一并删除? [y/N]: " del_ufw
+      if [[ "${del_ufw}" =~ ^[Yy]$ ]]; then
+        ufw delete allow "${port}/tcp" || true
+        ok "已移除 UFW 规则: ${port}/tcp"
+      fi
+    fi
+  fi
+}
+
 # ============================================================
-# 功能 1: 生成 Snell v6 配置（下载/校验 + 交互配置 + systemd 自启）
+# 功能 1: 生成 Snell v6 配置（固定 mode=default / ipv4-only / 8.8.8.8,8.8.4.4）
 # ============================================================
 action_generate_config() {
   echo ""
@@ -697,31 +598,10 @@ action_generate_config() {
   install_shortcut
   stage_snell_binary
 
-  # 1) 监听协议栈选择
-  local listen_stack="ipv4"
-  if ipv6_socket_available; then
-    local detected_v6=""
-    detected_v6="$(detect_public_ipv6 || true)"
-    echo ""
-    echo "选择监听协议栈:"
-    echo "  1) 仅 IPv4 (0.0.0.0:<port>)"
-    if [[ -n "${detected_v6}" ]]; then
-      echo "  2) IPv4 + IPv6 双栈 (0.0.0.0:<port>,[::]:<port>) [检测到 ${NET_IFACE} 公网 IPv6: ${detected_v6}]"
-    else
-      echo "  2) IPv4 + IPv6 双栈 (0.0.0.0:<port>,[::]:<port>)"
-    fi
-    local stack_choice=""
-    read -r -p "请选择 [1-2，默认 1]: " stack_choice
-    case "${stack_choice:-1}" in
-      1) listen_stack="ipv4" ;;
-      2) listen_stack="dual" ;;
-      *) warn "无效选项，使用默认: 仅 IPv4"; listen_stack="ipv4" ;;
-    esac
-  else
-    info "系统未启用 IPv6，将使用仅 IPv4 监听 (0.0.0.0:<port>)。"
-  fi
+  echo ""
+  info "固定参数: listen=0.0.0.0:<port> | mode=${FIXED_MODE} | dns-ip-preference=${FIXED_DNS_IP_PREF} | dns=${FIXED_DNS}"
 
-  # 2) 监听端口
+  # 1) 监听端口
   local default_port port=""
   default_port="$(generate_random_port)"
   echo ""
@@ -743,14 +623,9 @@ action_generate_config() {
     break
   done
 
-  local listen_addr
-  if [[ "${listen_stack}" == "dual" ]]; then
-    listen_addr="0.0.0.0:${port},[::]:${port}"
-  else
-    listen_addr="0.0.0.0:${port}"
-  fi
+  local listen_addr="0.0.0.0:${port}"
 
-  # 3) PSK 密钥（按字节长度 12-255 严格校验 ASCII 可打印字符，排除空白与 INI/Surge 分隔符）
+  # 2) PSK 密钥（按字节长度 12-255 严格校验 ASCII 可打印字符，排除空白与 INI/Surge 分隔符）
   local default_psk psk="" psk_bytes=0
   default_psk="$(generate_psk)"
   while true; do
@@ -766,50 +641,6 @@ action_generate_config() {
       continue
     fi
     break
-  done
-
-  # 4) 传输模式 (mode)
-  echo ""
-  echo "选择 Snell v6 传输模式 (客户端 mode 必须与服务端一致):"
-  echo "  1) default     - 默认模式：AES 加密 + PSK 派生动态流量特征（推荐）"
-  echo "  2) unshaped    - 关闭流量塑形，仅 AES 加密（吞吐约提升 10%）"
-  echo "  3) unsafe-raw  - 明文转发（无加密无混淆，仅限可信内网/安全隧道内）"
-  local mode_choice="" mode="default"
-  read -r -p "请选择 [1-3，默认 1]: " mode_choice
-  case "${mode_choice:-1}" in
-    1) mode="default" ;;
-    2) mode="unshaped" ;;
-    3) mode="unsafe-raw" ;;
-    *) warn "无效选项，使用默认: default"; mode="default" ;;
-  esac
-
-  # 5) dns-ip-preference
-  echo ""
-  echo "选择服务端出站 DNS IP 偏好 (dns-ip-preference):"
-  echo "  1) default     - 跟随系统默认（推荐）"
-  echo "  2) prefer-ipv4 - 优先 IPv4"
-  echo "  3) prefer-ipv6 - 优先 IPv6"
-  echo "  4) ipv4-only   - 仅 IPv4"
-  echo "  5) ipv6-only   - 仅 IPv6"
-  local pref_choice="" dns_pref="default"
-  read -r -p "请选择 [1-5，默认 1]: " pref_choice
-  case "${pref_choice:-1}" in
-    1) dns_pref="default" ;;
-    2) dns_pref="prefer-ipv4" ;;
-    3) dns_pref="prefer-ipv6" ;;
-    4) dns_pref="ipv4-only" ;;
-    5) dns_pref="ipv6-only" ;;
-    *) warn "无效选项，使用默认: default"; dns_pref="default" ;;
-  esac
-
-  # 6) 自定义 DNS（可选，严格校验纯 IPv4/IPv6 字面量）
-  local raw_dns="" custom_dns=""
-  echo ""
-  while true; do
-    read -r -p "自定义 DNS 服务器（可选，逗号分隔纯 IP 如 1.1.1.1,2606:4700:4700::1111，留空使用系统 DNS）: " raw_dns
-    if custom_dns="$(normalize_and_validate_dns_list "${raw_dns}")"; then
-      break
-    fi
   done
 
   # 全部交互校验通过后，再原子落盘部署（中途 Ctrl+C 不会破坏现有运行中的服务）
@@ -829,11 +660,9 @@ action_generate_config() {
     echo "[snell-server]"
     echo "listen = ${listen_addr}"
     echo "psk = ${psk}"
-    echo "mode = ${mode}"
-    echo "dns-ip-preference = ${dns_pref}"
-    if [[ -n "${custom_dns}" ]]; then
-      echo "dns = ${custom_dns}"
-    fi
+    echo "mode = ${FIXED_MODE}"
+    echo "dns-ip-preference = ${FIXED_DNS_IP_PREF}"
+    echo "dns = ${FIXED_DNS}"
   } > "${tmp_conf}"
   chown root:"${SNELL_USER}" "${tmp_conf}"
   chmod 0640 "${tmp_conf}"
@@ -852,9 +681,9 @@ action_generate_config() {
     echo "  配置文件: ${SNELL_CONF}"
     echo "  监听地址: ${listen_addr}"
     echo "  PSK 密钥: ${psk}"
-    echo "  传输模式: ${mode}"
-    echo "  DNS 偏好: ${dns_pref}"
-    [[ -n "${custom_dns}" ]] && echo "  自定义DNS: ${custom_dns}"
+    echo "  传输模式: ${FIXED_MODE}"
+    echo "  DNS 偏好: ${FIXED_DNS_IP_PREF}"
+    echo "  DNS 服务: ${FIXED_DNS}"
     echo "  自启状态: $(systemctl is-enabled "${SNELL_SERVICE_NAME}" 2>/dev/null || echo unknown)"
     echo ""
     prompt_ufw_allow "${port}"
@@ -889,13 +718,12 @@ action_view_config() {
     bin_ver="$("${SNELL_BIN}" -v 2>&1 | head -n1 || echo "未知")"
   fi
 
-  local active_state enabled_state main_pid iface_v4 pub_v4 pub_v6
+  local active_state enabled_state main_pid iface_v4 pub_v4
   active_state="$(systemctl is-active "${SNELL_SERVICE_NAME}" 2>/dev/null || true)"
   enabled_state="$(systemctl is-enabled "${SNELL_SERVICE_NAME}" 2>/dev/null || true)"
   main_pid="$(systemctl show -p MainPID --value "${SNELL_SERVICE_NAME}" 2>/dev/null || echo "0")"
   iface_v4="$(get_iface_ipv4 || true)"
   pub_v4="$(detect_public_ipv4 || true)"
-  pub_v6="$(detect_public_ipv6 || true)"
 
   echo "二进制版本   : ${bin_ver}"
   echo "服务运行状态 : ${active_state:-unknown} (PID: ${main_pid})"
@@ -905,14 +733,13 @@ action_view_config() {
   else
     echo "网卡 ${NET_IFACE} IPv4: ${pub_v4:-${iface_v4:-未检测到}}"
   fi
-  echo "网卡 ${NET_IFACE} IPv6: ${pub_v6:-未检测到}"
   echo "--------------------------------------------"
   echo "监听地址     : ${CFG_LISTEN}"
   echo "服务端口     : ${CFG_PORT}"
   echo "PSK 密钥     : ${CFG_PSK}"
   echo "传输模式     : ${CFG_MODE}"
   echo "DNS IP 偏好  : ${CFG_DNS_IP_PREF}"
-  [[ -n "${CFG_DNS}" ]] && echo "自定义 DNS   : ${CFG_DNS}"
+  echo "DNS 服务器   : ${CFG_DNS:-系统默认}"
 
   echo ""
   echo "--- 原始配置文件 (${SNELL_CONF}) ---"
@@ -938,25 +765,16 @@ EXPORT_NAME=""
 EXPORT_SERVER=""
 
 prompt_client_endpoint() {
-  local default_name default_server="" pub_v4="" pub_v6=""
+  local default_name default_server="" pub_v4=""
   default_name="Snell-v6-$(hostname -s 2>/dev/null || echo node)"
   default_name="${default_name//,/}"
   default_name="${default_name//=/}"
 
   pub_v4="$(detect_public_ipv4 || true)"
-  pub_v6="$(detect_public_ipv6 || true)"
+  default_server="${pub_v4:-YOUR_SERVER_IP}"
 
-  # 根据服务端实际监听协议栈优先匹配可达的默认地址
-  if (( CFG_HAS_IPV4_LISTEN == 1 )) && [[ -n "${pub_v4}" ]]; then
-    default_server="${pub_v4}"
-  elif (( CFG_HAS_IPV6_LISTEN == 1 )) && [[ -n "${pub_v6}" ]]; then
-    default_server="${pub_v6}"
-  else
-    default_server="${pub_v4:-${pub_v6:-YOUR_SERVER_IP}}"
-  fi
-
-  if [[ -n "${pub_v4}" || -n "${pub_v6}" ]]; then
-    info "检测到 ${NET_IFACE} 可用地址 -> IPv4: ${pub_v4:-无} | IPv6: ${pub_v6:-无}"
+  if [[ -n "${pub_v4}" ]]; then
+    info "检测到 ${NET_IFACE} 公网 IPv4: ${pub_v4}"
   fi
 
   while true; do
@@ -974,33 +792,22 @@ prompt_client_endpoint() {
   done
 
   while true; do
-    read -r -p "服务器地址（IP 或域名）[默认 ${default_server}]: " EXPORT_SERVER
+    read -r -p "服务器地址（IPv4 或域名）[默认 ${default_server}]: " EXPORT_SERVER
     EXPORT_SERVER="$(trim_spaces "${EXPORT_SERVER:-${default_server}}")"
-    # 若用户输入了带方括号的 IPv6（如 [2001:db8::1]），自动剥离方括号以兼容 Surge 与 Mihomo
-    if [[ "${EXPORT_SERVER}" == \[*\] ]]; then
-      EXPORT_SERVER="${EXPORT_SERVER#\[}"
-      EXPORT_SERVER="${EXPORT_SERVER%\]}"
-    fi
     if [[ -z "${EXPORT_SERVER}" || "${EXPORT_SERVER}" =~ [[:space:],] ]]; then
       err "服务器地址不能为空，且不能包含空白字符或逗号。"
       continue
     fi
     break
   done
-
-  if is_valid_ipv6 "${EXPORT_SERVER}" && (( CFG_HAS_IPV6_LISTEN == 0 )); then
-    warn "注意: 当前填写的服务器地址为 IPv6，但服务端 listen (${CFG_LISTEN}) 未监听 IPv6！"
-  elif is_valid_ipv4 "${EXPORT_SERVER}" && (( CFG_HAS_IPV4_LISTEN == 0 )); then
-    warn "注意: 当前填写的服务器地址为 IPv4，但服务端 listen (${CFG_LISTEN}) 未监听 IPv4！"
-  fi
 }
 
 # ============================================================
-# 功能 3: 生成 Surge 版本的 Snell 配置
+# 功能 3: 生成 Surge 版本的 Snell 配置（横版）
 # ============================================================
 action_export_surge() {
   echo ""
-  printf "%b=== 3. 生成 Surge 版本 Snell v6 配置 ===%b\n" "${C_BOLD}" "${C_RESET}"
+  printf "%b=== 3. 生成 Surge 版本 Snell v6 配置（横版） ===%b\n" "${C_BOLD}" "${C_RESET}"
 
   if ! load_current_config; then
     warn "未检测到有效 Snell 配置文件 (${SNELL_CONF})，请先执行“1. 生成 snell 配置”。"
@@ -1016,7 +823,7 @@ action_export_surge() {
   fi
 
   local tfo_ans="" tfo_part=""
-  read -r -p "是否启用 TCP Fast Open (tfo=true，公网环境通常不建议开启)? [y/N]: " tfo_ans
+  read -r -p "是否启用 TCP Fast Open (tfo=true)? [y/N]: " tfo_ans
   if [[ "${tfo_ans}" =~ ^[Yy]$ ]]; then
     tfo_part=", tfo=true"
   fi
@@ -1025,11 +832,11 @@ action_export_surge() {
   surge_line="${EXPORT_NAME} = snell, ${EXPORT_SERVER}, ${CFG_PORT}, psk=${CFG_PSK}, version=6, mode=${CFG_MODE}, reuse=${reuse_val}${tfo_part}"
 
   echo ""
-  ok "请将下行策略直接粘贴到 Surge 配置文件的 [Proxy] 段落下:"
+  ok "Surge 横版配置（直接粘贴至配置文件 [Proxy] 段落下）:"
   echo "------------------------------------------------------------------------"
   echo "${surge_line}"
   echo "------------------------------------------------------------------------"
-  info "说明: 需使用支持 Snell v6 的 Surge 客户端；v6 已由 PSK 自动派生部署级流量特征，无需且不支持传统 obfs 参数。"
+  info "说明: 需使用支持 Snell v6 的 Surge 客户端；v6 已由 PSK 自动派生流量特征，无需传统 obfs 参数。"
 }
 
 # YAML 双引号安全转义
@@ -1041,12 +848,12 @@ yaml_escape() {
 }
 
 # ============================================================
-# 功能 4: 生成 Mihomo 版本的 Snell 配置
+# 功能 4: 生成 Mihomo 版本的 Snell 配置（横版）
 # 参考: https://wiki.metacubex.one/en/config/proxies/snell/
 # ============================================================
 action_export_mihomo() {
   echo ""
-  printf "%b=== 4. 生成 Mihomo 版本 Snell v6 配置 ===%b\n" "${C_BOLD}" "${C_RESET}"
+  printf "%b=== 4. 生成 Mihomo 版本 Snell v6 配置（横版） ===%b\n" "${C_BOLD}" "${C_RESET}"
 
   if ! load_current_config; then
     warn "未检测到有效 Snell 配置文件 (${SNELL_CONF})，请先执行“1. 生成 snell 配置”。"
@@ -1071,45 +878,28 @@ action_export_mihomo() {
   read -r -p "客户端标识 userkey（v6 可选 ClientID，用于服务端区分用户，留空不配置）: " userkey
   userkey="$(trim_spaces "${userkey}")"
 
-  local y_name y_server y_psk y_userkey=""
+  local y_name y_server y_psk y_userkey="" inline_userkey=""
   y_name="$(yaml_escape "${EXPORT_NAME}")"
   y_server="$(yaml_escape "${EXPORT_SERVER}")"
   y_psk="$(yaml_escape "${CFG_PSK}")"
   if [[ -n "${userkey}" ]]; then
     y_userkey="$(yaml_escape "${userkey}")"
-  fi
-
-  echo ""
-  ok "方式 A - 标准多行 YAML（粘贴至 Mihomo 配置文件的 proxies: 下）:"
-  echo "------------------------------------------------------------------------"
-  echo "proxies:"
-  echo "  - name: \"${y_name}\""
-  echo "    type: snell"
-  echo "    server: \"${y_server}\""
-  echo "    port: ${CFG_PORT}"
-  echo "    psk: \"${y_psk}\""
-  if [[ -n "${y_userkey}" ]]; then
-    echo "    userkey: \"${y_userkey}\""
-  fi
-  echo "    version: 6"
-  echo "    mode: ${CFG_MODE}"
-  echo "    udp: ${udp_val}"
-  echo "    reuse: ${reuse_val}"
-  echo "------------------------------------------------------------------------"
-
-  local inline_userkey=""
-  if [[ -n "${y_userkey}" ]]; then
     inline_userkey=", userkey: \"${y_userkey}\""
   fi
-  ok "方式 B - 单行内联 YAML（可直接插入已有 proxies: 列表，免对齐多行缩进）:"
+
+  local mihomo_line
+  mihomo_line="  - { name: \"${y_name}\", type: snell, server: \"${y_server}\", port: ${CFG_PORT}, psk: \"${y_psk}\"${inline_userkey}, version: 6, mode: ${CFG_MODE}, udp: ${udp_val}, reuse: ${reuse_val} }"
+
+  echo ""
+  ok "Mihomo 横版配置（直接粘贴至配置文件 proxies: 列表下）:"
   echo "------------------------------------------------------------------------"
-  echo "  - { name: \"${y_name}\", type: snell, server: \"${y_server}\", port: ${CFG_PORT}, psk: \"${y_psk}\"${inline_userkey}, version: 6, mode: ${CFG_MODE}, udp: ${udp_val}, reuse: ${reuse_val} }"
+  echo "${mihomo_line}"
   echo "------------------------------------------------------------------------"
-  info "说明: 需 Mihomo >= v1.19.34；mode 必须与服务端一致，Snell v6 下不可配置 obfs-opts 的 http/tls 模式。"
+  info "说明: mode 与服务端一致 (${CFG_MODE})；Snell v6 下不可配置 obfs-opts 的 http/tls 模式。"
 }
 
 # ============================================================
-# 功能 5: 删除 Snell 节点
+# 功能 5: 删除 Snell 节点（仅移除节点服务与配置，保留二进制与快捷命令 s）
 # ============================================================
 action_delete_node() {
   echo ""
@@ -1120,9 +910,47 @@ action_delete_node() {
     old_port="${CFG_PORT}"
   fi
 
-  local has_node=0
-  if [[ -f "${SNELL_SERVICE_FILE}" || -d "${SNELL_CONF_DIR}" || -f "${SNELL_BIN}" ]] || id -u "${SNELL_USER}" >/dev/null 2>&1; then
-    has_node=1
+  if [[ ! -f "${SNELL_SERVICE_FILE}" && ! -d "${SNELL_CONF_DIR}" ]]; then
+    warn "未检测到已配置的 Snell 节点（服务单元与配置目录均不存在）。"
+    return 0
+  fi
+
+  echo "将执行以下节点删除操作（保留 snell-server 二进制与快捷命令 s）:"
+  echo "  - 停止并禁用 systemd 服务: ${SNELL_SERVICE_NAME}"
+  echo "  - 删除服务单元文件: ${SNELL_SERVICE_FILE}"
+  echo "  - 删除节点配置目录: ${SNELL_CONF_DIR}"
+  echo ""
+
+  local confirm=""
+  read -r -p "确认删除当前 Snell 节点? [y/N]: " confirm
+  if [[ ! "${confirm}" =~ ^[Yy]$ ]]; then
+    info "已取消删除。"
+    return 0
+  fi
+
+  systemctl stop "${SNELL_SERVICE_NAME}" 2>/dev/null || true
+  systemctl disable "${SNELL_SERVICE_NAME}" 2>/dev/null || true
+
+  rm -f "${SNELL_SERVICE_FILE}"
+  systemctl daemon-reload
+  systemctl reset-failed "${SNELL_SERVICE_NAME}" 2>/dev/null || true
+
+  rm -rf "${SNELL_CONF_DIR}"
+
+  ok "Snell 节点服务与配置已删除（已保留二进制与快捷命令 s，随时输入 s 可重新生成节点）。"
+  prompt_ufw_delete "${old_port}"
+}
+
+# ============================================================
+# 功能 6: 彻底删除全部（节点 + 二进制 + 系统用户 + 快捷命令 s + 本地脚本副本）
+# ============================================================
+action_purge_all() {
+  echo ""
+  printf "%b=== 6. 彻底删除全部 ===%b\n" "${C_BOLD}" "${C_RESET}"
+
+  local old_port=""
+  if load_current_config; then
+    old_port="${CFG_PORT}"
   fi
 
   local has_own_shortcut=0
@@ -1130,75 +958,81 @@ action_delete_node() {
     has_own_shortcut=1
   fi
 
-  if (( has_node == 0 && has_own_shortcut == 0 )); then
-    warn "未检测到已安装的 Snell 节点（服务、配置与二进制均不存在）。"
+  local has_local_script=0
+  if [[ -n "${INVOKED_SCRIPT_REAL}" && "${INVOKED_SCRIPT_REAL}" != "${SHORTCUT_BIN}" && -f "${INVOKED_SCRIPT_REAL}" ]] \
+    && grep -qF "${SCRIPT_MARKER}" "${INVOKED_SCRIPT_REAL}" 2>/dev/null; then
+    has_local_script=1
+  fi
+
+  local has_anything=0
+  if [[ -f "${SNELL_SERVICE_FILE}" || -d "${SNELL_CONF_DIR}" || -f "${SNELL_BIN}" ]] \
+    || id -u "${SNELL_USER}" >/dev/null 2>&1 \
+    || getent group "${SNELL_USER}" >/dev/null 2>&1 \
+    || (( has_own_shortcut == 1 || has_local_script == 1 )); then
+    has_anything=1
+  fi
+
+  if (( has_anything == 0 )); then
+    warn "未检测到任何与本脚本相关的组件或残留。"
     return 0
   fi
 
-  if (( has_node == 1 )); then
-    echo "将执行以下节点清理操作:"
-    echo "  - 停止并禁用 systemd 服务: ${SNELL_SERVICE_NAME}"
-    echo "  - 删除服务单元文件: ${SNELL_SERVICE_FILE}"
-    echo "  - 删除配置目录及文件: ${SNELL_CONF_DIR}"
-    echo "  - 删除二进制文件: ${SNELL_BIN}"
-    echo "  - 删除系统用户: ${SNELL_USER}"
-    echo ""
-
-    local confirm=""
-    read -r -p "确认彻底删除当前 Snell 节点? [y/N]: " confirm
-    if [[ ! "${confirm}" =~ ^[Yy]$ ]]; then
-      info "已取消删除。"
-      return 0
-    fi
-
-    systemctl stop "${SNELL_SERVICE_NAME}" 2>/dev/null || true
-    systemctl disable "${SNELL_SERVICE_NAME}" 2>/dev/null || true
-
-    rm -f "${SNELL_SERVICE_FILE}"
-    systemctl daemon-reload
-    systemctl reset-failed "${SNELL_SERVICE_NAME}" 2>/dev/null || true
-
-    rm -rf "${SNELL_CONF_DIR}"
-    rm -f "${SNELL_BIN}"
-
-    if id -u "${SNELL_USER}" >/dev/null 2>&1; then
-      userdel "${SNELL_USER}" 2>/dev/null || true
-    fi
-
-    ok "Snell 节点服务、配置与二进制已彻底删除。"
-
-    if [[ -n "${old_port}" ]] && command -v ufw >/dev/null 2>&1; then
-      local ufw_out=""
-      ufw_out="$(ufw status 2>/dev/null || true)"
-      if grep -q "Status: active" <<< "${ufw_out}" && grep -qE "^${old_port}/tcp([[:space:]]|$)" <<< "${ufw_out}"; then
-        local del_ufw=""
-        read -r -p "检测到 UFW 存在 ${old_port}/tcp 放行规则，是否一并删除? [y/N]: " del_ufw
-        if [[ "${del_ufw}" =~ ^[Yy]$ ]]; then
-          ufw delete allow "${old_port}/tcp" || true
-          ok "已移除 UFW 规则: ${old_port}/tcp"
-        fi
-      fi
-    fi
-  else
-    info "当前未检测到 Snell 服务端节点组件。"
-  fi
-
-  # 默认保留快捷命令 s 以保证随时可按 s 呼出交互界面，同时允许按需彻底卸载
+  echo "将彻底清除以下全部内容（不可恢复）:"
+  echo "  - 停止并禁用 systemd 服务: ${SNELL_SERVICE_NAME}"
+  echo "  - 删除服务单元文件: ${SNELL_SERVICE_FILE}"
+  echo "  - 删除配置目录及文件: ${SNELL_CONF_DIR}"
+  echo "  - 删除二进制文件: ${SNELL_BIN}"
+  echo "  - 删除系统用户与用户组: ${SNELL_USER}"
   if (( has_own_shortcut == 1 )); then
-    local del_short=""
-    read -r -p "是否同时卸载快捷呼出命令 s (${SHORTCUT_BIN})?（保留则仍可输入 s 重新部署）[y/N]: " del_short
-    if [[ "${del_short}" =~ ^[Yy]$ ]]; then
-      rm -f "${SHORTCUT_BIN}"
-      ok "已卸载快捷命令: ${SHORTCUT_BIN}"
-    else
-      info "已保留快捷命令 s，随时输入 s 即可再次呼出管理界面。"
-    fi
+    echo "  - 删除快捷呼出命令: ${SHORTCUT_BIN}"
   fi
+  if (( has_local_script == 1 )); then
+    echo "  - 删除当前本地脚本文件: ${INVOKED_SCRIPT_REAL}"
+  fi
+  echo ""
+
+  local confirm=""
+  read -r -p "确认彻底删除全部组件与脚本? [y/N]: " confirm
+  if [[ ! "${confirm}" =~ ^[Yy]$ ]]; then
+    info "已取消彻底删除。"
+    return 0
+  fi
+
+  systemctl stop "${SNELL_SERVICE_NAME}" 2>/dev/null || true
+  systemctl disable "${SNELL_SERVICE_NAME}" 2>/dev/null || true
+
+  rm -f "${SNELL_SERVICE_FILE}"
+  systemctl daemon-reload
+  systemctl reset-failed "${SNELL_SERVICE_NAME}" 2>/dev/null || true
+
+  rm -rf "${SNELL_CONF_DIR}"
+  rm -f "${SNELL_BIN}"
+
+  if id -u "${SNELL_USER}" >/dev/null 2>&1; then
+    userdel "${SNELL_USER}" 2>/dev/null || true
+  fi
+  if getent group "${SNELL_USER}" >/dev/null 2>&1; then
+    groupdel "${SNELL_USER}" 2>/dev/null || true
+  fi
+
+  prompt_ufw_delete "${old_port}"
+
+  if (( has_own_shortcut == 1 )); then
+    rm -f "${SHORTCUT_BIN}"
+  fi
+  if (( has_local_script == 1 )); then
+    rm -f "${INVOKED_SCRIPT_REAL}"
+  fi
+
+  ok "已彻底删除 Snell 节点、二进制、系统用户、快捷命令 s 及脚本残留。"
+  return "${RC_PURGE_EXIT}"
 }
 
 # 在独立子 Shell 中启用真实 errexit 执行子功能，既避免 `func || true` 导致函数内 `set -e` 失效，又避免单次操作失败退出主菜单
+LAST_ACTION_RC=0
 run_action() {
   local rc=0
+  LAST_ACTION_RC=0
   set +e
   (
     set -euo pipefail
@@ -1208,6 +1042,10 @@ run_action() {
   )
   rc=$?
   set -e
+  LAST_ACTION_RC="${rc}"
+  if (( rc == RC_PURGE_EXIT )); then
+    return 0
+  fi
   if (( rc != 0 )); then
     warn "当前操作未成功完成（状态码: ${rc}），已返回主菜单。"
   fi
@@ -1227,6 +1065,7 @@ show_menu() {
   echo ""
   printf "%b============================================%b\n" "${C_CYAN}" "${C_RESET}"
   printf "%b   Snell %s 管理脚本 (Debian 12 / %s)%b\n" "${C_BOLD}" "${ver_label}" "${NET_IFACE}" "${C_RESET}"
+  printf "%b   固定配置: mode=%s | %s | DNS %s%b\n" "${C_CYAN}" "${FIXED_MODE}" "${FIXED_DNS_IP_PREF}" "${FIXED_DNS}" "${C_RESET}"
   printf "%b   当前服务状态: %s%b\n" "${C_CYAN}" "${svc_state}" "${C_RESET}"
   if [[ -x "${SHORTCUT_BIN}" ]]; then
     printf "%b   快捷呼出命令: s%b\n" "${C_CYAN}" "${C_RESET}"
@@ -1234,22 +1073,26 @@ show_menu() {
   printf "%b============================================%b\n" "${C_CYAN}" "${C_RESET}"
   echo "  1. 生成 snell 配置"
   echo "  2. 查看当前 snell 配置"
-  echo "  3. 生成 surge 版本的 snell 配置"
-  echo "  4. 生成 mihomo 版本的 snell 配置"
+  echo "  3. 生成 surge 版本的 snell 配置（横版）"
+  echo "  4. 生成 mihomo 版本的 snell 配置（横版）"
   echo "  5. 删除 snell 节点"
+  echo "  6. 彻底删除全部"
   echo "  0. 退出"
   echo "============================================"
 }
 
 main() {
   require_root "$@"
+  if [[ ! -t 0 && -r /dev/tty ]]; then
+    exec </dev/tty
+  fi
   check_environment
   install_shortcut
 
   while true; do
     show_menu
     local choice=""
-    if ! read -r -p "请输入选项 [0-5]: " choice; then
+    if ! read -r -p "请输入选项 [0-6]: " choice; then
       echo ""
       break
     fi
@@ -1260,11 +1103,18 @@ main() {
       3) run_action action_export_surge ;;
       4) run_action action_export_mihomo ;;
       5) run_action action_delete_node ;;
+      6)
+        run_action action_purge_all
+        if (( LAST_ACTION_RC == RC_PURGE_EXIT )); then
+          break
+        fi
+        ;;
       s|S) continue ;;
       0) info "已退出。"; break ;;
-      *) warn "无效选项: ${choice}，请输入 0-5。" ;;
+      *) warn "无效选项: ${choice}，请输入 0-6。" ;;
     esac
   done
 }
 
 main "$@"
+exit 0
