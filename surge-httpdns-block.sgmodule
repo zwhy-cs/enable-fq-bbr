@@ -67,6 +67,7 @@ DOMAIN,udns.weixin.qq.com,REJECT-NO-DROP,extended-matching,pre-matching
 # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
 DOMAIN,dig.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dig.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,doh.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdns.volcengineapi.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdns.volces.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdns.bytedance.com,REJECT-NO-DROP,extended-matching,pre-matching

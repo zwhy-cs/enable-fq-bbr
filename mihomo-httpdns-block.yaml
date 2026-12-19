@@ -98,6 +98,7 @@ payload:
   # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
   - DOMAIN,dig.bdurl.net
   - DOMAIN,dig.zjurl.cn
+  - DOMAIN,doh.zjurl.cn
   - DOMAIN,httpdns.volcengineapi.com
   - DOMAIN,httpdns.volces.com
   - DOMAIN,httpdns.bytedance.com
