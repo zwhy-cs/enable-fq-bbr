@@ -69,6 +69,7 @@ payload:
   - DOMAIN,httpdnsmultiapi.meituan.com
   - DOMAIN,httpdnsmultiapivip.meituan.com
   # 现网独立 HTTPDNS 专用 VIP (/fetch 接口，经三网 ECS 与业务 VIP 隔离核验)
+  - IP-CIDR,1.14.234.22/32,no-resolve
   - IP-CIDR,103.37.152.97/32,no-resolve
   - IP-CIDR,103.37.152.224/32,no-resolve
   - IP-CIDR,106.55.217.56/32,no-resolve

@@ -38,6 +38,7 @@ DOMAIN,httpdnsvip.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdnsmultiapi.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdnsmultiapivip.meituan.com,REJECT-NO-DROP,extended-matching,pre-matching
 # 现网独立 HTTPDNS 专用 VIP (/fetch 接口，经三网 ECS 与业务 VIP 隔离核验)
+IP-CIDR,1.14.234.22/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,103.37.152.97/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,103.37.152.224/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,106.55.217.56/32,REJECT-NO-DROP,no-resolve,pre-matching
