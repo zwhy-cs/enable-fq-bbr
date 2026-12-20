@@ -139,11 +139,14 @@ payload:
   - IP-CIDR6,2401:b180:2000:30::1c/128,no-resolve
   - IP-CIDR6,2401:b180:7001::31b/128,no-resolve
   - IP-CIDR6,2401:b180:7001::31d/128,no-resolve
+  - IP-CIDR6,2408:4001:f10::381/128,no-resolve
   - IP-CIDR6,2408:4003:1f40::1af/128,no-resolve
   - IP-CIDR6,2408:4003:1f40::30a/128,no-resolve
 
   # 腾讯云 / DNSPod HTTPDNS (覆盖美团、微信生态 MSDKDns v4.5+ 内部调度集群)
   - DOMAIN-SUFFIX,httpdns.pro
+  - DOMAIN-SUFFIX,httpdns.run
+  - DOMAIN-SUFFIX,httpdns.host
   - DOMAIN-SUFFIX,httpdns.qcloud.com
   # 119.29.29.86-99 与 119.28.28.86-99 专用 HTTPDNS 集群精确聚合
   - IP-CIDR,119.29.29.86/31,no-resolve
