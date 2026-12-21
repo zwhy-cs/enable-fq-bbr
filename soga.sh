@@ -1,927 +1,473 @@
 #!/bin/bash
-
-# 确保以 root 权限运行
-if [ "$EUID" -ne 0 ]; then
-  echo "请使用 root 或 sudo 运行此脚本"
-  exit 1
-fi
-
-# 检查并安装基础依赖 (Debian 12: curl, jq, nano)
-check_install_deps() {
-  local missing_pkgs=()
-  command -v curl >/dev/null 2>&1 || missing_pkgs+=(curl)
-  command -v jq >/dev/null 2>&1 || missing_pkgs+=(jq)
-  command -v nano >/dev/null 2>&1 || missing_pkgs+=(nano)
-
-  if [ ${#missing_pkgs[@]} -gt 0 ]; then
-    echo "未检测到依赖: ${missing_pkgs[*]}，正在安装..."
-    if command -v apt-get >/dev/null 2>&1; then
-      apt-get update >/dev/null && apt-get install -y "${missing_pkgs[@]}"
-    else
-      echo "错误：当前系统不支持 apt-get，请手动安装: ${missing_pkgs[*]}"
-      exit 1
-    fi
-    for pkg in "${missing_pkgs[@]}"; do
-      if ! command -v "$pkg" >/dev/null 2>&1; then
-        echo "错误：$pkg 安装失败，请手动安装后重试。"
-        exit 1
-      fi
-    done
-    echo "依赖安装完成: ${missing_pkgs[*]}"
-  fi
-}
-
-# 检查并安装 docker
-check_install_docker() {
-  if ! command -v docker >/dev/null 2>&1; then
-    echo "未检测到 docker，正在安装..."
-    if ! curl -sSL https://get.docker.com | bash; then
-      echo "错误：docker 安装失败，请检查网络连接后重试。"
-      exit 1
-    fi
-    echo "docker 安装完成"
-  else
-    echo "docker 已安装"
-  fi
-
-  if ! docker info >/dev/null 2>&1; then
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl enable --now docker >/dev/null 2>&1 || true
-    fi
-    if ! docker info >/dev/null 2>&1; then
-      echo "警告：Docker 服务当前未运行，请检查 docker 服务状态。"
-    fi
-  fi
-}
-
-# 执行依赖检查安装
-check_install_deps
-check_install_docker
-
+# Debian 12 · Soga 多实例管理
+[ "$EUID" -eq 0 ] || { echo "请使用 root 或 sudo 运行此脚本。"; exit 1; }
+set -o pipefail
+umask 077
+unset COMPOSE_PROJECT_NAME
 SOGA_DIR="/etc/soga"
 CREDENTIALS_FILE="$SOGA_DIR/credentials.json"
-COMPOSE_FILE=""
 
-# 初始化凭证文件
-init_credentials_file() {
-  mkdir -p "$SOGA_DIR"
-  if [ ! -f "$CREDENTIALS_FILE" ]; then
-    echo '[]' > "$CREDENTIALS_FILE"
-  fi
-}
-init_credentials_file
+pause() { read -r -p "按回车键返回主菜单..." _ || true; }
+fail() { echo "$1" >&2; pause; return 1; }
 
-# 通用暂停函数
-pause_return_menu() {
-  read -r -p "按回车键返回主菜单..." _
-}
-
-# 获取已安装的服务实例列表（按名称排序，仅包含存在 docker-compose.yml 的目录）
-get_service_instances() {
-  local instances=()
-  if [ -d "$SOGA_DIR" ]; then
-    while IFS= read -r dir; do
-      if [ -f "$SOGA_DIR/$dir/docker-compose.yml" ]; then
-        instances+=("$dir")
-      fi
-    done < <(find "$SOGA_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort)
-  fi
-  if [ ${#instances[@]} -gt 0 ]; then
-    printf '%s\n' "${instances[@]}"
-  fi
-}
-
-# 读取 compose 文件中的 node_id 值
-get_current_node_ids() {
-  local compose_file="$1"
-  awk -F'node_id=' '/^[[:space:]]*-[[:space:]]*["'\'']?node_id=/ {
-    val=$2
-    sub(/["'\''][[:space:]]*$/, "", val)
-    gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
-    print val
-    exit
-  }' "$compose_file"
-}
-
-# 更新 compose 文件中的 node_id 值
-set_node_ids() {
-  local compose_file="$1"
-  local new_value="$2"
-  sed -i -E "s|^([[:space:]]*-[[:space:]]*)([\"']?)node_id=.*|\1\2node_id=${new_value}\2|" "$compose_file"
-}
-
-# 检查 compose 文件中是否存在 node_id 配置项
-has_node_id_entry() {
-  local compose_file="$1"
-  grep -qE '^[[:space:]]*-[[:space:]]*["'\'']?node_id=' "$compose_file"
-}
-
-# 读取 compose 文件中的 container_name
-get_container_name() {
-  local compose_file="$1"
-  awk '/^[[:space:]]*container_name:[[:space:]]*/ {
-    val=$2
-    gsub(/^["'\'']|["'\'']$/, "", val)
-    print val
-    exit
-  }' "$compose_file"
-}
-
-# 读取 compose 文件中的 image
-get_compose_image() {
-  local compose_file="$1"
-  awk '/^[[:space:]]*image:[[:space:]]*/ {
-    val=$2
-    gsub(/^["'\'']|["'\'']$/, "", val)
-    print val
-    exit
-  }' "$compose_file"
-}
-
-# 显示某个实例的已有节点
-display_instance_nodes() {
-  local compose_file="$1"
-  local current_node_id
-  current_node_id=$(get_current_node_ids "$compose_file")
-  local instance_name
-  instance_name=$(basename "$(dirname "$compose_file")")
-
-  echo "-----------------------------------------"
-  echo "服务实例 [$instance_name] 当前已有节点:"
-  if [ -z "$current_node_id" ]; then
-    echo "  (无)"
+# 所有输入框都可用 0 或 EOF 取消。
+ask() {
+  local input
+  if [[ $3 == secret ]]; then
+    IFS= read -rs -p "$2" input || return 1
+    echo
   else
-    local node_ids=()
-    IFS=',' read -r -a node_ids <<< "$current_node_id"
-    local i=1
-    for nid in "${node_ids[@]}"; do
-      [ -z "$nid" ] && continue
-      echo "  $i) $nid"
-      i=$((i + 1))
-    done
+    read -r -p "$2" input || return 1
   fi
-  echo "-----------------------------------------"
+  [[ $input != 0 ]] || return 1
+  printf -v "$1" '%s' "$input"
 }
 
-# 显示主菜单
-enable_show_menu() {
-  clear
-  echo "========================================="
-  echo "        Soga 后端管理脚本               "
-  echo "========================================="
-  echo "1)  安装 Soga"
-  echo "2)  管理 API 凭证"
-  echo "3)  编辑指定 Soga 的配置"
-  echo "4)  重启指定 Soga 的服务"
-  echo "5)  添加指定 Soga 的节点"
-  echo "6)  删除指定 Soga 的节点"
-  echo "7)  检查已装 Soga 的服务状态"
-  echo "8)  更新/修改指定 Soga 的版本"
-  echo "9)  删除指定 Soga 的服务"
-  echo "10) 查看指定 Soga 的 docker-compose.yml 配置"
-  echo "11) 查看指定 Soga 的日志"
-  echo "12) 删除全部"
-  echo "0)  退出"
-  echo "========================================="
+confirm() {
+  local answer
+  ask answer "$1 确认请输入 y，0 返回主菜单 [y/N]：" && [[ $answer == [yY] ]]
 }
 
-# 选择服务实例对应的 compose 文件
-# 返回码: 0=已选择, 1=错误/无实例, 2=用户选择返回主菜单
-enable_choose_compose() {
-  echo ">>> 请选择一个服务实例:"
-  local service_dirs=()
-  while IFS= read -r line; do
-    [ -n "$line" ] && service_dirs+=("$line")
-  done < <(get_service_instances)
-
-  if [ ${#service_dirs[@]} -eq 0 ]; then
-    echo "未找到任何 Soga 服务实例。"
-    return 1
-  fi
-
-  local i=0
-  for dir in "${service_dirs[@]}"; do
-    printf "%d) %s\n" "$((i + 1))" "$dir"
-    i=$((i + 1))
-  done
+choose_index() {
+  local number
   echo "0) 返回主菜单"
-
-  local choice
-  read -r -p "请输入选择的编号 [0-${#service_dirs[@]}]: " choice
-  if [ "$choice" = "0" ]; then
-    return 2
+  ask number "请选择$1编号 [0-$2]：" || return 1
+  if ! [[ $number =~ ^[1-9][0-9]*$ ]] || ! [ "$number" -le "$2" ] 2>/dev/null; then
+    fail "编号无效。"; return 1
   fi
-  if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#service_dirs[@]}" ]; then
-    echo "无效的选择。"
-    return 1
-  fi
-
-  local selected_instance="${service_dirs[$((choice - 1))]}"
-  COMPOSE_FILE="$SOGA_DIR/$selected_instance/docker-compose.yml"
-
-  if [ ! -f "$COMPOSE_FILE" ]; then
-    echo "错误: 找不到 Compose 文件: $COMPOSE_FILE"
-    return 1
-  fi
-
-  return 0
+  INDEX=$((number - 1))
 }
 
-# 辅助调用 choose_compose，统一处理返回主菜单与错误提示
-select_instance_or_return() {
-  enable_choose_compose
-  local rc=$?
-  if [ "$rc" -eq 2 ]; then
-    return 1
-  elif [ "$rc" -ne 0 ]; then
-    pause_return_menu
-    return 1
-  fi
-  return 0
+install_packages() {
+  echo "正在安装 $* ..."
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
 }
 
-# ========================
-# 2. API 凭证管理
-# ========================
-add_credential() {
-  init_credentials_file
-  echo ">>> 添加 API 凭证 (输入 0 返回上一级)"
-  local name url key
-
-  read -r -p "请输入凭证名称 (例如 user1，输入 0 返回): " name
-  if [ "$name" = "0" ]; then return; fi
-  if [ -z "$name" ]; then
-    echo "名称不能为空。"
-    read -r -p "按回车键继续..." _
-    return
+ensure_docker() {
+  if ! command -v docker >/dev/null; then
+    command -v curl >/dev/null || install_packages curl || return 1
+    echo "正在安装 Docker ..."
+    curl -sSL https://get.docker.com | bash || return 1
   fi
-
-  # 检查名称是否重复
-  if jq -e --arg name "$name" '.[] | select(.name == $name)' "$CREDENTIALS_FILE" >/dev/null; then
-    echo "错误：该名称的凭证已存在。"
-    read -r -p "按回车键继续..." _
-    return
+  if ! docker compose version >/dev/null 2>&1; then
+    install_packages docker-compose-plugin || return 1
+    docker compose version >/dev/null || return 1
   fi
-
-  read -r -p "请输入 webapi_url (含 https://、以 / 结尾，输入 0 返回): " url
-  if [ "$url" = "0" ]; then return; fi
-  if [ -z "$url" ]; then
-    echo "URL 不能为空。"
-    read -r -p "按回车键继续..." _
-    return
+  if ! docker info >/dev/null 2>&1; then
+    systemctl enable --now docker && docker info >/dev/null
   fi
+}
 
-  read -r -p "请输入 webapi_key (输入 0 返回): " key
-  if [ "$key" = "0" ]; then return; fi
-  if [ -z "$key" ]; then
-    echo "Key 不能为空。"
-    read -r -p "按回车键继续..." _
-    return
+# API 凭证仅在安装时复制到实例，修改凭证库不会改动已有实例。
+ensure_credentials() {
+  command -v jq >/dev/null || install_packages jq || return 1
+  mkdir -p "$SOGA_DIR" || return 1
+  if [[ ! -e $CREDENTIALS_FILE ]]; then
+    printf '[]\n' > "$CREDENTIALS_FILE" || return 1
   fi
-
-  local temp_file
-  temp_file=$(mktemp)
-  if jq --arg name "$name" --arg url "$url" --arg key "$key" \
-    '. += [{"name": $name, "url": $url, "key": $key}]' \
-    "$CREDENTIALS_FILE" > "$temp_file"; then
-    mv "$temp_file" "$CREDENTIALS_FILE"
-    echo "凭证 '$name' 已添加。"
-  else
-    rm -f "$temp_file"
-    echo "错误：保存凭证失败。"
-  fi
-  read -r -p "按回车键继续..." _
+  chmod 600 "$CREDENTIALS_FILE" &&
+    jq -es 'length == 1 and (.[0] | type == "array" and all(.[];
+      (.name, .url, .key) | type == "string" and length > 0))' "$CREDENTIALS_FILE" >/dev/null
 }
 
 list_credentials() {
-  init_credentials_file
-  echo ">>> 可用的 API 凭证:"
-  local len
-  len=$(jq 'length' "$CREDENTIALS_FILE")
-  if [ "$len" -eq 0 ]; then
-    echo "没有找到任何凭证。"
-    return 1
-  fi
-  jq -r 'to_entries[] | "\(.key + 1)) \(.value.name)  [\(.value.url)]"' "$CREDENTIALS_FILE"
-  return 0
+  jq -r 'to_entries[] | "\(.key+1)) \(.value.name)  [\(.value.url)]"' "$CREDENTIALS_FILE"
 }
 
-delete_credential() {
-  init_credentials_file
-  if ! list_credentials; then
-    read -r -p "按回车键继续..." _
-    return
-  fi
-  echo "0) 返回上一级"
+choose_credential() {
+  local count
+  count=$(jq 'length' "$CREDENTIALS_FILE") || return 1
+  (( count )) || { fail "暂无 API 凭证，请先在菜单 2 添加。"; return 1; }
+  list_credentials
+  choose_index "凭证" "$count"
+}
 
-  local len choice
-  len=$(jq 'length' "$CREDENTIALS_FILE")
-  read -r -p "请输入要删除的凭证编号 [0-$len]: " choice
-  if [ "$choice" = "0" ]; then return; fi
-  if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "$len" ]; then
-    echo "无效的编号。"
-    read -r -p "按回车键继续..." _
-    return
-  fi
-
-  local index=$((choice - 1))
-  local temp_file
-  temp_file=$(mktemp)
-  if jq "del(.[$index])" "$CREDENTIALS_FILE" > "$temp_file"; then
-    mv "$temp_file" "$CREDENTIALS_FILE"
-    echo "凭证已删除。"
+save_credentials() {
+  local tmp
+  tmp=$(mktemp "$SOGA_DIR/.credentials.XXXXXX") || return 1
+  if jq -e --arg action "$1" --argjson i "$2" --arg n "$3" --arg u "$4" \
+    --rawfile k <(printf '%s' "$5") 'if $action == "delete" then del(.[$i])
+    else .[$i] = {name:$n, url:$u, key:$k} end' "$CREDENTIALS_FILE" > "$tmp" &&
+    mv -f -- "$tmp" "$CREDENTIALS_FILE"; then
+    echo "凭证已保存。"
   else
-    rm -f "$temp_file"
-    echo "错误：删除凭证失败。"
+    rm -f -- "$tmp"
+    fail "保存凭证失败。"
   fi
-  read -r -p "按回车键继续..." _
 }
 
 manage_credentials() {
-  init_credentials_file
+  ensure_credentials || { fail "无法读写凭证库，请检查 jq 和 $CREDENTIALS_FILE。"; return; }
+  local op name url key index
   while true; do
-    clear
-    echo "========================================="
-    echo "          API 凭证管理"
-    echo "========================================="
-    echo "1) 添加凭证"
-    echo "2) 列出凭证"
-    echo "3) 删除凭证"
-    echo "0) 返回主菜单"
-    echo "========================================="
-    local cred_choice
-    read -r -p "请选择一个操作 [0-3]: " cred_choice
-    case "$cred_choice" in
-      1) add_credential ;;
-      2) list_credentials; echo; read -r -p "按回车键继续..." _ ;;
-      3) delete_credential ;;
-      0) break ;;
-      *) echo "无效选项，请重新输入。"; read -r -p "按回车键继续..." _ ;;
+    echo "API 凭证管理（仅影响后续安装，任意步骤输入 0 返回主菜单）"
+    echo "1) 添加凭证    2) 列出凭证    3) 删除凭证    4) 修改凭证    0) 返回主菜单"
+    ask op "请选择操作 [0-4]：" || return
+    case $op in
+      1|4)
+        if [[ $op == 4 ]]; then
+          choose_credential || return
+          index=$INDEX
+          echo "重新填写该凭证的名称、地址和密钥。"
+        else
+          index=$(jq 'length' "$CREDENTIALS_FILE")
+        fi
+        ask name "凭证名称：" || return
+        [[ -n $name ]] || { fail "名称不能为空。"; return; }
+        if jq -e --arg n "$name" --argjson i "$index" 'del(.[$i]) | any(.[]; .name == $n)' "$CREDENTIALS_FILE" >/dev/null; then
+          fail "凭证名称已存在。"; return
+        fi
+        ask url "webapi_url（含 http:// 或 https://）：" || return
+        [[ $url =~ ^https?://[^/[:space:]]+(/[^[:space:]]*)?$ ]] || { fail "URL 格式无效。"; return; }
+        ask key "webapi_key（输入不显示）：" secret || return
+        [[ -n $key ]] || { fail "密钥不能为空。"; return; }
+        save_credentials set "$index" "$name" "$url" "$key" || return
+        key="" ;;
+      2) list_credentials
+         jq -e 'length > 0' "$CREDENTIALS_FILE" >/dev/null || echo "暂无 API 凭证。" ;;
+      3) choose_credential || return
+         confirm "将删除第 $((INDEX+1)) 项凭证。" || return
+         save_credentials delete "$INDEX" || return ;;
+      *) echo "无效选项。" ;;
     esac
+    read -r -p "按回车继续管理，输入 0 返回主菜单：" op || return
+    [[ $op != 0 ]] || return
   done
 }
 
-# ========================
-# 1. 安装 Soga
-# ========================
+list_instances() {
+  local -n list=$1
+  local file dir services failed=0 LC_ALL=C
+  list=()
+  for file in "$SOGA_DIR"/*/docker-compose.yml; do
+    dir=${file%/*}
+    [[ -f $file && ! -L $file && ! -L $dir ]] || continue
+    [[ ${dir##*/} =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || continue
+    services=$(docker compose -f "$file" config --services) || { failed=1; continue; }
+    grep -Fxq soga <<< "$services" && list+=("${dir##*/}")
+  done
+  return "$failed"
+}
+
+choose_instance() {
+  local instances i
+  list_instances instances
+  (( ${#instances[@]} )) || { fail "未找到 Soga 服务实例。"; return 1; }
+  for i in "${!instances[@]}"; do
+    printf '%d) %s\n' "$((i+1))" "${instances[i]}"
+  done
+  choose_index "实例" "${#instances[@]}" || return 1
+  INSTANCE=${instances[INDEX]}
+  COMPOSE_FILE="$SOGA_DIR/$INSTANCE/docker-compose.yml"
+}
+
+compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
+
+# 只处理唯一的目标字段，原样保留其他行、引号及行尾注释。
+field() {
+  awk -v key="$2" -v write="$(( $# == 3 ))" -v value="$3" '
+    BEGIN {
+      re = "^[ \t]*" key ":[ \t]*[\"\047]?"
+      if (key == "node_id") re = "^[ \t]*(-[ \t]*[\"\047]?node_id=|node_id:[ \t]*[\"\047]?)"
+    }
+    match($0, re) {
+      count++
+      prefix = substr($0, 1, RLENGTH)
+      rest = substr($0, RLENGTH+1)
+      match(rest, /["\047]?[ \t]*(#.*)?$/)
+      old = substr(rest, 1, RSTART-1)
+      suffix = substr(rest, RSTART)
+      if (write) {
+        if (prefix ~ /node_id:[ \t]*$/) value = "\"" value "\""
+        $0 = prefix value suffix
+      }
+    }
+    write { print }
+    END { if (count != 1) exit 1; if (!write) print old }
+  ' "$1"
+}
+
+valid_tag() { [[ $1 =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; }
+
+# 按输入顺序去重并计算增删后的列表。只接受正整数。
+merge_nodes() {
+  local op=$1 current=$2 raw=$3 id ids inputs result=() skipped=() IFS=$' \t'
+  local -A seen=() selected=()
+  raw=${raw//，/,}
+  read -ra inputs <<< "${raw//,/ }"
+  (( ${#inputs[@]} )) || { fail "节点编号不能为空。"; return 1; }
+  for id in "${inputs[@]}"; do
+    if [[ $id =~ ^[1-9][0-9]*$ ]]; then
+      selected[$id]=1
+    else
+      skipped+=("$id")
+    fi
+  done
+  read -ra ids <<< "${current//,/ }"
+  for id in "${ids[@]}"; do
+    [[ $id =~ ^[1-9][0-9]*$ ]] || { fail "现有 node_id 格式异常，请先编辑配置。"; return 1; }
+    [[ -z ${seen[$id]} ]] || continue
+    seen[$id]=1
+    [[ $op == del && ${selected[$id]} ]] || result+=("$id")
+  done
+  for id in "${inputs[@]}"; do
+    [[ $id =~ ^[1-9][0-9]*$ ]] || continue
+    if [[ $op == add && ! ${seen[$id]} ]]; then
+      seen[$id]=1
+      result+=("$id")
+    elif [[ $op == add || ! ${seen[$id]} ]]; then
+      skipped+=("$id")
+    fi
+  done
+  (( ${#skipped[@]} == 0 )) || echo "已忽略无效、重复或不匹配的编号：${skipped[*]}"
+  IFS=,
+  NODES=${result[*]}
+  [[ $NODES != "${current//[[:space:]]/}" ]] || { fail "节点未变化。"; return 1; }
+}
+
 install_soga() {
-  init_credentials_file
-  echo ">>> 安装 Soga (任意输入步骤输入 0 可返回主菜单)..."
+  local name stype svc dir ver raw env existing containers
+  echo "安装 Soga（XBoard，任意步骤输入 0 返回主菜单）"
+  ensure_credentials || { fail "无法读取凭证库，请检查 jq 和 $CREDENTIALS_FILE。"; return; }
+  choose_credential || return
+  ask name "实例名称（字母、数字、下划线或连字符）：" || return
+  [[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { fail "实例名称无效。"; return; }
+  ask stype "server_type（如 ss、v2ray、trojan）：" || return
+  [[ $stype =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ ]] || { fail "server_type 无效。"; return; }
+  svc="$name-$stype"
+  dir="$SOGA_DIR/$svc"
+  for existing in "$SOGA_DIR"/*; do
+    [[ ${existing,,} != "${dir,,}" ]] || { fail "实例已存在，请更换名称。"; return; }
+  done
+  ask ver "镜像版本（回车默认 latest）：" || return
+  ver=${ver:-latest}
+  valid_tag "$ver" || { fail "版本号无效。"; return; }
+  ask raw "节点 ID（多个用逗号或空格分隔，留空则稍后添加）：" || return
+  NODES=""
+  [[ -z $raw ]] || merge_nodes add "" "$raw" || return
 
-  if ! list_credentials; then
-    echo "没有可用的 API 凭证，请先通过「管理 API 凭证」添加。"
-    pause_return_menu
-    return
-  fi
-  echo "0) 返回主菜单"
-
-  local len choice
-  len=$(jq 'length' "$CREDENTIALS_FILE")
-  read -r -p "请选择要使用的 API 凭证编号 [0-$len]: " choice
-  if [ "$choice" = "0" ]; then return; fi
-  if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "$len" ]; then
-    echo "无效的编号。"
-    pause_return_menu
-    return
-  fi
-
-  local index=$((choice - 1))
-  local webapi_url webapi_key
-  webapi_url=$(jq -r ".[$index].url" "$CREDENTIALS_FILE")
-  webapi_key=$(jq -r ".[$index].key" "$CREDENTIALS_FILE")
-
-  local instance_name server_type soga_version
-  read -r -p "请输入此 Soga 实例的名称 (例如 v2ray-us，仅支持字母/数字/下划线/连字符，输入 0 返回主菜单): " instance_name
-  if [ "$instance_name" = "0" ]; then return; fi
-  if [ -z "$instance_name" ] || ! [[ "$instance_name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]]; then
-    echo "实例名称不合法（不能为空，且仅支持字母、数字、下划线、点、连字符）。"
-    pause_return_menu
-    return
+  # JSON 字符串也是 YAML 双引号标量。双写 $ 可避免 Compose 展开密钥。
+  env=$(jq -er --argjson i "$INDEX" '.[$i] | ("webapi_url="+.url, "webapi_key="+.key)
+    | gsub("\\$"; "$$") | "      - " + tojson' "$CREDENTIALS_FILE") || { fail "凭证读取失败。"; return; }
+  ensure_docker || { fail "Docker 或 Compose 不可用。"; return; }
+  containers=$(docker ps -a --format '{{.Names}}') || { fail "无法查询容器。"; return; }
+  if grep -Fxq -- "$svc" <<< "$containers"; then
+    fail "容器 $svc 已存在，请更换实例名称。"; return
   fi
 
-  read -r -p "请输入 server_type (如 ss/v2ray/trojan 等，输入 0 返回主菜单): " server_type
-  if [ "$server_type" = "0" ]; then return; fi
-  if [ -z "$server_type" ] || ! [[ "$server_type" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
-    echo "server_type 不合法。"
-    pause_return_menu
-    return
-  fi
-
-  local service_name="${instance_name}-${server_type}"
-
-  if [ -d "$SOGA_DIR/$service_name" ]; then
-    echo "错误：服务实例 '$service_name' 已存在。"
-    pause_return_menu
-    return
-  fi
-
-  if docker ps -a --format '{{.Names}}' | grep -Fxq "$service_name"; then
-    echo "错误：容器名称 '$service_name' 已存在，请使用其他名称。"
-    pause_return_menu
-    return
-  fi
-
-  read -r -p "请输入 Soga 版本 (直接回车默认为 latest，输入 0 返回主菜单): " soga_version
-  if [ "$soga_version" = "0" ]; then return; fi
-  soga_version=${soga_version:-latest}
-  if ! [[ "$soga_version" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
-    echo "版本号格式不合法。"
-    pause_return_menu
-    return
-  fi
-
-  echo "node_id 将留空，安装后请使用「添加指定 Soga 的节点」功能添加。"
-
-  mkdir -p "$SOGA_DIR/$service_name/data"
-  COMPOSE_FILE="$SOGA_DIR/$service_name/docker-compose.yml"
-  cat > "$COMPOSE_FILE" <<EOF
+  mkdir -- "$dir" || { fail "无法创建实例目录。"; return; }
+  mkdir -- "$dir/data" || { rmdir -- "$dir"; fail "无法创建数据目录。"; return; }
+  COMPOSE_FILE="$dir/docker-compose.yml"
+  if ! cat > "$COMPOSE_FILE" <<EOF || ! compose config -q || ! compose pull; then
+name: soga-${svc,,}
 services:
   soga:
-    image: vaxilu/soga:${soga_version}
-    container_name: $service_name
+    image: vaxilu/soga:$ver
+    container_name: $svc
     restart: always
     network_mode: host
     volumes:
-      - /etc/soga/$service_name/data:/etc/soga
+      - ./data:/etc/soga
       - /usr/share/zoneinfo/Asia/Singapore:/etc/localtime:ro
     environment:
       - TZ=Asia/Singapore
       - type=xboard
-      - server_type=$server_type
+      - server_type=$stype
       - api=webapi
-      - webapi_url=$webapi_url
-      - webapi_key=$webapi_key
-      - node_id=
+$env
+      - node_id=$NODES
       - forbidden_bit_torrent=false
       - log_level=debug
       - default_dns=8.8.8.8,8.8.4.4
       - dns_strategy=ipv4_only
 EOF
-
-  echo "配置文件已生成：$COMPOSE_FILE"
-  echo "正在启动 Soga 服务..."
-  if docker compose -f "$COMPOSE_FILE" up -d; then
-    echo "安装并启动完成。"
-  else
-    echo "错误：启动 Soga 服务失败，请检查配置或日志。"
+    rm -f -- "$COMPOSE_FILE"
+    rmdir -- "$dir/data" "$dir"
+    fail "生成配置或拉取镜像失败，请检查以上错误。"; return
   fi
-  pause_return_menu
+  if [[ -z $NODES ]]; then
+    echo "已安装 $svc。请用菜单 5 添加节点后启动。"
+  elif compose up -d; then
+    echo "已启动 $svc，节点：$NODES"
+  else
+    echo "启动失败，已保留 $COMPOSE_FILE，请检查配置和日志。"
+  fi
+  pause
 }
 
-# ========================
-# 3. 编辑指定 Soga 的配置
-# ========================
-edit_soga() {
-  echo ">>> 编辑指定 Soga 的配置"
-  if ! select_instance_or_return; then return; fi
-
-  echo "正在使用 nano 编辑文件：$COMPOSE_FILE"
-  nano "$COMPOSE_FILE"
-  echo "配置已保存，正在应用配置..."
-  if docker compose -f "$COMPOSE_FILE" up -d; then
-    echo "配置已生效。"
-  else
-    echo "错误：应用配置失败，请检查 docker-compose.yml 语法。"
+# 在同一目录校验候选文件，拉取成功后才替换原文件。应用失败时恢复原配置。
+apply_change() (
+  local op=$1 tmp nodes action=(up -d)
+  tmp=$(mktemp "${COMPOSE_FILE%/*}/.compose.XXXXXX.yml") || return 1
+  trap 'rm -f -- "$tmp"' EXIT
+  case $op in
+    edit)
+      cp -- "$COMPOSE_FILE" "$tmp" || return 1
+      nano "$tmp" || return 1
+      if cmp -s "$tmp" "$COMPOSE_FILE"; then echo "配置未修改。"; return 0; fi ;;
+    node_id|image) field "$COMPOSE_FILE" "$op" "$2" > "$tmp" || return 1 ;;
+  esac
+  docker compose -f "$tmp" config -q soga || return 1
+  nodes=$(field "$tmp" node_id) || { echo "需要唯一的 node_id 配置。"; return 1; }
+  if [[ $op == image ]]; then
+    docker compose -f "$tmp" pull || return 1
   fi
-  pause_return_menu
-}
-
-# ========================
-# 4. 重启指定 Soga 的服务
-# ========================
-restart_soga() {
-  echo ">>> 重启指定 Soga 的服务"
-  if ! select_instance_or_return; then return; fi
-
-  echo "正在重启服务：$COMPOSE_FILE"
-  if docker compose -f "$COMPOSE_FILE" restart; then
-    echo "服务已重启。"
-  else
-    echo "错误：重启服务失败。"
-  fi
-  pause_return_menu
-}
-
-# ========================
-# 5. 添加指定 Soga 的节点（列出已有节点，支持一次添加多个）
-# ========================
-add_node() {
-  echo ">>> 添加指定 Soga 的节点"
-  if ! select_instance_or_return; then return; fi
-
-  if ! has_node_id_entry "$COMPOSE_FILE"; then
-    echo "错误：$COMPOSE_FILE 中未找到 node_id= 配置项，请先编辑配置。"
-    pause_return_menu
-    return
-  fi
-
-  display_instance_nodes "$COMPOSE_FILE"
-
-  local raw_input
-  read -r -p "请输入要添加的 node_id (支持一次添加多个，用逗号或空格分隔，如 1,2,3；输入 0 返回主菜单): " raw_input
-  if [ "$raw_input" = "0" ]; then return; fi
-  if [ -z "${raw_input//[,[:space:]]/}" ]; then
-    echo "node_id 不能为空。"
-    pause_return_menu
-    return
-  fi
-
-  # 将逗号替换为空格以便拆分为数组
-  local normalized_input="${raw_input//,/ }"
-  local input_ids=()
-  read -r -a input_ids <<< "$normalized_input"
-
-  # 读取已有节点
-  local current_node_id
-  current_node_id=$(get_current_node_ids "$COMPOSE_FILE")
-  local existing_ids=()
-  if [ -n "$current_node_id" ]; then
-    IFS=',' read -r -a existing_ids <<< "$current_node_id"
-  fi
-
-  local added_ids=()
-  local skipped_existing=()
-  local skipped_invalid=()
-
-  for nid in "${input_ids[@]}"; do
-    [ -z "$nid" ] && continue
-    if ! [[ "$nid" =~ ^[1-9][0-9]*$ ]]; then
-      skipped_invalid+=("$nid")
-      continue
-    fi
-
-    local exists=0
-    for eid in "${existing_ids[@]}"; do
-      if [ "$eid" = "$nid" ]; then
-        exists=1
-        break
-      fi
-    done
-
-    if [ "$exists" -eq 1 ]; then
-      skipped_existing+=("$nid")
+  ln -- "$COMPOSE_FILE" "$tmp.bak" || return 1
+  if ! mv -f -- "$tmp" "$COMPOSE_FILE"; then rm -f -- "$tmp.bak"; return 1; fi
+  [[ -n $nodes ]] || action=(down)
+  if ! compose "${action[@]}"; then
+    if mv -f -- "$tmp.bak" "$COMPOSE_FILE"; then
+      echo "已恢复原配置文件。"
     else
-      existing_ids+=("$nid")
-      added_ids+=("$nid")
+      echo "请手动恢复备份：$tmp.bak"
     fi
-  done
-
-  if [ ${#skipped_invalid[@]} -gt 0 ]; then
-    echo "以下无效的 node_id 已忽略（需为正整数）: ${skipped_invalid[*]}"
+    return 1
   fi
-  if [ ${#skipped_existing[@]} -gt 0 ]; then
-    echo "以下 node_id 已存在（或重复输入），已跳过: ${skipped_existing[*]}"
+  rm -f -- "$tmp.bak"
+  if [[ -z $nodes ]]; then echo "未配置节点，实例已停用。"; else echo "配置已应用。"; fi
+)
+
+change_nodes() {
+  local op=$1 current raw
+  current=$(field "$COMPOSE_FILE" node_id) || { fail "请先编辑配置，确保有唯一的 node_id。"; return; }
+  echo "[$INSTANCE] 已有节点：${current:-(无)}"
+  if [[ $op == del ]]; then
+    [[ -n $current ]] || { fail "当前没有可删除的节点。"; return; }
+    echo "删除全部节点会停用该实例，配置和数据将保留。"
   fi
-
-  if [ ${#added_ids[@]} -eq 0 ]; then
-    echo "没有新增任何节点，未修改配置。"
-    pause_return_menu
-    return
-  fi
-
-  local new_node_id
-  new_node_id=$(IFS=,; echo "${existing_ids[*]}")
-  set_node_ids "$COMPOSE_FILE" "$new_node_id"
-
-  echo "已添加节点: ${added_ids[*]}"
-  echo "正在重启服务以应用新配置..."
-  if docker compose -f "$COMPOSE_FILE" up -d; then
-    echo "节点添加完成。"
-    display_instance_nodes "$COMPOSE_FILE"
+  ask raw "要$2的节点 ID（多个用逗号或空格分隔，0 返回主菜单）：" || return
+  merge_nodes "$op" "$current" "$raw" || return
+  if apply_change node_id "$NODES"; then
+    echo "[$INSTANCE] 当前节点：${NODES:-(无)}"
   else
-    echo "错误：应用配置失败。"
+    echo "节点变更失败，请检查配置和服务状态。"
   fi
-  pause_return_menu
+  pause
 }
 
-# ========================
-# 6. 删除指定 Soga 的节点（列出已有节点，支持一次删除多个）
-# ========================
-delete_node() {
-  echo ">>> 删除指定 Soga 的节点"
-  if ! select_instance_or_return; then return; fi
-
-  display_instance_nodes "$COMPOSE_FILE"
-
-  local current_node_id
-  current_node_id=$(get_current_node_ids "$COMPOSE_FILE")
-  if [ -z "$current_node_id" ]; then
-    echo "当前没有配置任何 node_id。"
-    pause_return_menu
-    return
-  fi
-
-  local raw_input
-  read -r -p "请输入要删除的 node_id (支持一次删除多个，用逗号或空格分隔，如 1,2,3；输入 0 返回主菜单): " raw_input
-  if [ "$raw_input" = "0" ]; then return; fi
-  if [ -z "${raw_input//[,[:space:]]/}" ]; then
-    echo "node_id 不能为空。"
-    pause_return_menu
-    return
-  fi
-
-  local normalized_input="${raw_input//,/ }"
-  local target_ids=()
-  read -r -a target_ids <<< "$normalized_input"
-
-  local existing_ids=()
-  IFS=',' read -r -a existing_ids <<< "$current_node_id"
-
-  local removed_ids=()
-  local not_found_ids=()
-  local new_node_ids=()
-
-  # 检查输入中哪些存在、哪些不存在（去重）
-  local unique_targets=()
-  for tid in "${target_ids[@]}"; do
-    [ -z "$tid" ] && continue
-    local seen=0
-    for u in "${unique_targets[@]}"; do
-      if [ "$u" = "$tid" ]; then seen=1; break; fi
-    done
-    [ "$seen" -eq 1 ] && continue
-    unique_targets+=("$tid")
-
-    local found=0
-    for eid in "${existing_ids[@]}"; do
-      if [ "$eid" = "$tid" ]; then
-        found=1
-        break
-      fi
-    done
-    if [ "$found" -eq 1 ]; then
-      removed_ids+=("$tid")
-    else
-      not_found_ids+=("$tid")
-    fi
-  done
-
-  if [ ${#not_found_ids[@]} -gt 0 ]; then
-    echo "以下 node_id 不存在，已忽略: ${not_found_ids[*]}"
-  fi
-
-  if [ ${#removed_ids[@]} -eq 0 ]; then
-    echo "没有匹配到可删除的节点，未修改配置。"
-    pause_return_menu
-    return
-  fi
-
-  # 构建删除后的节点列表
-  for eid in "${existing_ids[@]}"; do
-    [ -z "$eid" ] && continue
-    local should_remove=0
-    for rid in "${removed_ids[@]}"; do
-      if [ "$eid" = "$rid" ]; then
-        should_remove=1
-        break
-      fi
-    done
-    if [ "$should_remove" -eq 0 ]; then
-      new_node_ids+=("$eid")
-    fi
-  done
-
-  local new_node_id
-  new_node_id=$(IFS=,; echo "${new_node_ids[*]}")
-  set_node_ids "$COMPOSE_FILE" "$new_node_id"
-
-  echo "已删除节点: ${removed_ids[*]}"
-  echo "正在重启服务以应用新配置..."
-  if docker compose -f "$COMPOSE_FILE" up -d; then
-    echo "节点删除完成。"
-    display_instance_nodes "$COMPOSE_FILE"
-  else
-    echo "错误：应用配置失败。"
-  fi
-  pause_return_menu
-}
-
-# ========================
-# 7. 检查已装 Soga 的服务状态
-# ========================
-check_services() {
-  echo ">>> 检查已装 Soga 的服务状态..."
-  local service_dirs=()
-  while IFS= read -r line; do
-    [ -n "$line" ] && service_dirs+=("$line")
-  done < <(get_service_instances)
-
-  if [ ${#service_dirs[@]} -eq 0 ]; then
-    echo "未找到任何已安装的 Soga 服务实例。"
-    pause_return_menu
-    return
-  fi
-
-  echo "--------------------------------------------------------------------------------"
-  printf "%-22s %-24s %-22s %s\n" "实例名称" "镜像版本" "容器状态" "节点(node_id)"
-  echo "--------------------------------------------------------------------------------"
-  for dir in "${service_dirs[@]}"; do
-    local cfile="$SOGA_DIR/$dir/docker-compose.yml"
-    local cname image status nodes
-    cname=$(get_container_name "$cfile")
-    image=$(get_compose_image "$cfile")
-    nodes=$(get_current_node_ids "$cfile")
-    [ -z "$nodes" ] && nodes="(空)"
-
-    if [ -n "$cname" ]; then
-      status=$(docker ps -a --filter "name=^/${cname}$" --format '{{.Status}}')
-      [ -z "$status" ] && status="未创建容器"
-    else
-      status="未知容器名"
-    fi
-
-    printf "%-22s %-24s %-22s %s\n" "$dir" "${image:-未知}" "$status" "$nodes"
-  done
-  echo "--------------------------------------------------------------------------------"
-  pause_return_menu
-}
-
-# ========================
-# 8. 更新/修改指定 Soga 的版本
-# ========================
 update_soga() {
-  echo ">>> 更新/修改指定 Soga 的版本"
-  if ! select_instance_or_return; then return; fi
-
-  local current_image
-  current_image=$(get_compose_image "$COMPOSE_FILE")
-  echo "当前镜像: $current_image"
-  local new_version
-  read -r -p "请输入新的 Soga 版本 (直接回车拉取当前版本最新镜像，输入 'latest' 使用最新版，输入 0 返回主菜单): " new_version
-  if [ "$new_version" = "0" ]; then return; fi
-
-  local changed=0
-  if [ -n "$new_version" ]; then
-    if ! [[ "$new_version" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
-      echo "错误：版本号格式不合法。"
-      pause_return_menu
-      return
-    fi
-    sed -i -E "/^[[:space:]]*image:[[:space:]]*/s|image:.*|image: vaxilu/soga:${new_version}|" "$COMPOSE_FILE"
-    changed=1
-    echo "目标镜像已设置为 vaxilu/soga:${new_version}"
+  local cur repo ver
+  cur=$(field "$COMPOSE_FILE" image) || { fail "找不到唯一的镜像配置。"; return; }
+  echo "当前镜像：$cur"
+  ask ver "目标版本（回车更新当前标签，0 返回主菜单）：" || return
+  if [[ -n $ver ]]; then
+    valid_tag "$ver" || { fail "版本号无效。"; return; }
+    repo=${cur%@*}
+    [[ ${repo##*/} != *:* ]] || repo=${repo%:*}
+    cur="$repo:$ver"
   fi
-
-  echo "正在拉取 Soga 镜像..."
-  if ! docker compose -f "$COMPOSE_FILE" pull; then
-    echo "错误：拉取镜像失败，请检查网络或版本号。"
-    if [ "$changed" -eq 1 ] && [ -n "$current_image" ]; then
-      sed -i -E "/^[[:space:]]*image:[[:space:]]*/s|image:.*|image: ${current_image}|" "$COMPOSE_FILE"
-      echo "已自动回滚镜像配置为: $current_image"
-    fi
-    pause_return_menu
-    return
-  fi
-
-  echo "正在重启服务..."
-  if ! docker compose -f "$COMPOSE_FILE" up -d; then
-    echo "错误：重启服务失败。"
-    pause_return_menu
-    return
-  fi
-
-  echo "Soga 更新操作完成。"
-  pause_return_menu
+  if apply_change image "$cur"; then echo "镜像已更新：$cur"; else echo "更新失败，请检查版本和服务状态。"; fi
+  pause
 }
 
-# ========================
-# 9. 删除指定 Soga 的服务
-# ========================
-delete_soga_instance() {
-  echo ">>> 删除指定 Soga 的服务"
-  if ! select_instance_or_return; then return; fi
-
-  local instance_name
-  instance_name=$(basename "$(dirname "$COMPOSE_FILE")")
-
-  local confirm
-  read -r -p "!!! 警告：此操作将删除 Soga 服务实例 ($instance_name) 的配置和容器，且无法恢复。确认删除请输入 y，输入 0 或 N 返回主菜单 (y/N): " confirm
-  if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
-    echo "操作已取消。"
-    pause_return_menu
-    return
-  fi
-
-  echo ">>> 正在停止并删除 Soga 服务 ($instance_name)..."
-  docker compose -f "$COMPOSE_FILE" down --remove-orphans || echo "处理 $COMPOSE_FILE 时出错，但将继续。"
-
-  echo ">>> 正在删除 Soga 配置目录..."
-  local soga_instance_dir
-  soga_instance_dir=$(dirname "$COMPOSE_FILE")
-  if [ -d "$soga_instance_dir" ]; then
-    rm -rf "$soga_instance_dir"
-    echo "配置目录 $soga_instance_dir 已删除。"
-  else
-    echo "配置目录 $soga_instance_dir 未找到。"
-  fi
-
-  echo "Soga 服务 ($instance_name) 已成功删除。"
-  pause_return_menu
-}
-
-# ========================
-# 10. 查看指定 Soga 的 docker-compose.yml 配置
-# ========================
-view_soga_compose() {
-  echo ">>> 查看指定 Soga 的 docker-compose.yml 配置"
-  if ! select_instance_or_return; then return; fi
-
-  echo "查看文件内容：$COMPOSE_FILE"
-  echo "-----------------------------------------"
-  cat "$COMPOSE_FILE"
-  echo "-----------------------------------------"
-  pause_return_menu
-}
-
-# ========================
-# 11. 查看指定 Soga 的日志
-# ========================
-view_soga_logs() {
-  echo ">>> 查看指定 Soga 的日志"
-  if ! select_instance_or_return; then return; fi
-
-  local container_name
-  container_name=$(get_container_name "$COMPOSE_FILE")
-
-  if [ -z "$container_name" ]; then
-    echo "在 $COMPOSE_FILE 中找不到容器名称。"
-    pause_return_menu
-    return
-  fi
-
-  if ! docker ps -a --format '{{.Names}}' | grep -Fxq "$container_name"; then
-    echo "容器 '$container_name' 尚未创建或不存在。"
-    pause_return_menu
-    return
-  fi
-
-  echo "正在显示容器 '$container_name' 的日志 (按 Ctrl+C 停止并返回主菜单)..."
-  # 捕获父 Shell 的 SIGINT（不使用空字符串，确保子进程 docker logs 能正常收到 Ctrl+C）
-  local old_int_trap
-  old_int_trap=$(trap -p INT)
-  trap ':' INT
-  docker logs --tail 100 -f "$container_name" || true
-  if [ -n "$old_int_trap" ]; then
-    eval "$old_int_trap"
-  else
-    trap - INT
-  fi
-  echo ""
-  echo "日志查看已停止。"
-  pause_return_menu
-}
-
-# ========================
-# 12. 删除全部
-# ========================
-delete_all_soga() {
-  echo ">>> 删除全部 Soga 服务和配置"
-  local confirm
-  read -r -p "!!! 警告：此操作将删除所有 Soga 配置、凭证和容器，且无法恢复。确认删除请输入 y，输入 0 或 N 返回主菜单 (y/N): " confirm
-  if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
-    echo "操作已取消。"
-    pause_return_menu
-    return
-  fi
-
-  echo ">>> 正在停止并删除所有 Soga 服务..."
-
-  if [ ! -d "$SOGA_DIR" ]; then
-    echo "Soga 配置目录 ($SOGA_DIR) 不存在，无需操作。"
-    pause_return_menu
-    return
-  fi
-
-  find "$SOGA_DIR" -name "docker-compose.yml" -print0 | while IFS= read -r -d $'\0' compose_file; do
-    echo "正在处理 $compose_file..."
-    docker compose -f "$compose_file" down --rmi all -v --remove-orphans || echo "处理 $compose_file 时出错，但将继续。"
+check_services() {
+  local instances name COMPOSE_FILE image nodes status
+  list_instances instances
+  (( ${#instances[@]} )) || { fail "未找到 Soga 服务实例。"; return; }
+  echo "实例名称               镜像版本                   容器状态                   节点 ID"
+  for name in "${instances[@]}"; do
+    COMPOSE_FILE="$SOGA_DIR/$name/docker-compose.yml"
+    image=$(field "$COMPOSE_FILE" image)
+    nodes=$(field "$COMPOSE_FILE" node_id) || nodes="未知"
+    status=$(compose ps -a --format '{{.Status}}' soga) || status="查询失败"
+    printf '%-22s %-26s %-26s %s\n' "$name" "${image:-未知}" "${status:-未创建容器}" "${nodes:-(无)}"
   done
-
-  echo ">>> 正在删除 Soga 配置目录..."
-  rm -rf "$SOGA_DIR"
-
-  echo "所有 Soga 服务和配置已成功删除。"
-  pause_return_menu
+  pause
 }
 
-# 主循环
+remove_instance() {
+  local dir="$SOGA_DIR/$1"
+  local COMPOSE_FILE="$dir/docker-compose.yml"
+  compose config -q soga || { echo "无法确认 $1 的 soga 服务，已取消删除。"; return 1; }
+  compose down -v || { echo "停止 $1 失败，已保留实例目录。"; return 1; }
+  rm -rf -- "$dir" || return 1
+  echo "已删除实例 $1。"
+}
+
+delete_all() {
+  local instances name images img used failed=0
+  echo "将删除本脚本管理的所有 Soga 实例、数据、API 凭证及未使用的 vaxilu/soga 镜像。"
+  confirm "操作不可恢复。" || return
+  list_instances instances || { fail "无法读取部分实例配置，已取消清理。"; return; }
+  for name in "${instances[@]}"; do
+    remove_instance "$name" || failed=1
+  done
+  (( failed == 0 )) || { fail "部分实例清理失败，已保留凭证和镜像。"; return; }
+
+  rm -f -- "$CREDENTIALS_FILE" || failed=1
+  if [[ -d $SOGA_DIR ]] && ! rmdir -- "$SOGA_DIR" 2>/dev/null; then
+    echo "$SOGA_DIR 中还有其他文件，已保留。"
+  fi
+  if command -v docker >/dev/null; then
+    images=$(docker images --format '{{.Repository}}:{{.Tag}}' vaxilu/soga) || failed=1
+    while IFS= read -r img; do
+      [[ $img == vaxilu/soga:* && $img != *'<none>' ]] || continue
+      used=$(docker ps -aq --filter "ancestor=$img") || { failed=1; continue; }
+      if [[ -n $used ]]; then echo "保留其他容器使用的镜像 $img。"; continue; fi
+      docker rmi "$img" || failed=1
+    done <<< "$images"
+  fi
+  if (( failed )); then echo "清理未全部完成，请检查以上错误。"; else echo "Soga 清理完成。"; fi
+  pause
+}
+
+manage_instance() {
+  local containers interrupted
+  choose_instance || return
+  if [[ $1 == 4 || $1 == 11 ]]; then
+    containers=$(compose ps -aq) || { fail "无法查询实例容器。"; return; }
+  fi
+  case $1 in
+    3) command -v nano >/dev/null || install_packages nano || { fail "无法安装 nano。"; return; }
+       apply_change edit || echo "编辑或应用失败，请检查配置和服务状态。" ;;
+    4) if [[ -z $(field "$COMPOSE_FILE" node_id) ]]; then
+         echo "请先配置节点。"
+       elif [[ -z $containers ]]; then
+         compose up -d || echo "创建容器失败。"
+       elif compose restart; then echo "服务已重启。"; else echo "重启失败。"; fi ;;
+    5) change_nodes add 添加; return ;;
+    6) change_nodes del 删除; return ;;
+    8) update_soga; return ;;
+    9) confirm "将永久删除 $INSTANCE 的容器、配置和数据。" || return
+       remove_instance "$INSTANCE" ;;
+    10) echo "文件：$COMPOSE_FILE"; cat -- "$COMPOSE_FILE" ;;
+    11) [[ -n $containers ]] || { fail "该实例尚未创建容器，暂无日志。"; return; }
+        echo "正在查看 $INSTANCE 日志，按 Ctrl+C 返回主菜单。"
+        trap 'interrupted=1' INT
+        compose logs --tail 100 -f
+        trap - INT
+        [[ -z $interrupted ]] || return ;;
+  esac
+  pause
+}
+
 while true; do
-  enable_show_menu
-  read -r -p "请输入选项 [0-12]: " choice
-  case "$choice" in
-    1)  install_soga ;;
-    2)  manage_credentials ;;
-    3)  edit_soga ;;
-    4)  restart_soga ;;
-    5)  add_node ;;
-    6)  delete_node ;;
-    7)  check_services ;;
-    8)  update_soga ;;
-    9)  delete_soga_instance ;;
-    10) view_soga_compose ;;
-    11) view_soga_logs ;;
-    12) delete_all_soga ;;
-    0)  echo "退出脚本。"; exit 0 ;;
-    *)  echo "无效选项，请重新输入。"; read -r -p "按回车键继续..." _ ;;
+  [[ ! -t 1 || -z $TERM ]] || clear
+  cat <<'EOF'
+=========== Soga 管理 ===========
+1)  安装 Soga
+2)  管理 API 凭证
+3)  编辑指定 Soga 的配置
+4)  重启指定 Soga 的服务
+5)  添加指定 Soga 的节点
+6)  删除指定 Soga 的节点
+7)  检查已装 Soga 的服务状态
+8)  更新或修改指定 Soga 的版本
+9)  删除指定 Soga 的服务
+10) 查看指定 Soga 的 docker-compose.yml
+11) 查看指定 Soga 的日志
+12) 彻底删除全部 Soga
+0)  退出
+=================================
+EOF
+  read -r -p "请输入选项 [0-12]：" choice || exit 0
+  case $choice in
+    0) exit 0 ;;
+    1) install_soga ;;
+    2) manage_credentials ;;
+    3|4|5|6|8|9|10|11) manage_instance "$choice" ;;
+    7) check_services ;;
+    12) delete_all ;;
+    *) fail "无效选项。" ;;
   esac
 done
