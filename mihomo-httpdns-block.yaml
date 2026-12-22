@@ -1,5 +1,5 @@
 # Mihomo (Windows 11) HTTPDNS 精简稳定拦截规则集 (behavior: classical)
-# 覆盖应用：哔哩哔哩、美团、微博、微信、抖音、小红书（仅中国大陆） + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
+# 覆盖应用：哔哩哔哩、美团、微博、抖音、小红书（仅中国大陆） + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
 # 特性：零 MITM、双栈 IPv4/IPv6 全覆盖、全量 IP 附带 no-resolve、精准放行 53 端口公共 DNS 与公共 DoH、快速回退系统 DNS
 #
 # ==================== 接入方式 (复制到你的 mihomo 配置中) ====================
@@ -87,13 +87,6 @@ payload:
   - IP-CIDR6,2400:89c0:1053:3::50/128,no-resolve
   - IP-CIDR6,2400:89c0:1053:3::51/128,no-resolve
 
-  # ==================== 微信 (WeChat / Weixin) ====================
-  # 动态 GSLB 池与 short.weixin.qq.com 同网段，仅按域名配合 sniffer 精准拦截，不封锁动态 IP 与 getcdndns
-  - DOMAIN,dns.weixin.qq.com
-  - DOMAIN,dns.weixin.qq.com.cn
-  - DOMAIN,aedns.weixin.qq.com
-  - DOMAIN,udns.weixin.qq.com
-
   # ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
   # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
   - DOMAIN,dig.bdurl.net
@@ -143,7 +136,7 @@ payload:
   - IP-CIDR6,2408:4003:1f40::1af/128,no-resolve
   - IP-CIDR6,2408:4003:1f40::30a/128,no-resolve
 
-  # 腾讯云 / DNSPod HTTPDNS (覆盖美团、微信生态 MSDKDns v4.5+ 内部调度集群)
+  # 腾讯云 / DNSPod HTTPDNS (覆盖美团等应用的 MSDKDns / 公共云 HTTPDNS 调度集群)
   - DOMAIN-SUFFIX,httpdns.pro
   - DOMAIN-SUFFIX,httpdns.run
   - DOMAIN-SUFFIX,httpdns.host
