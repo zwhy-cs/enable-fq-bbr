@@ -1,5 +1,5 @@
 # Mihomo (Windows 11) HTTPDNS 精简稳定拦截规则集 (behavior: classical)
-# 覆盖应用：哔哩哔哩、美团、微博、抖音、小红书（仅中国大陆） + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
+# 覆盖应用：哔哩哔哩、美团、微博、微博轻享版、抖音、小红书（仅中国大陆） + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
 # 特性：零 MITM、双栈 IPv4/IPv6 全覆盖、全量 IP 附带 no-resolve、精准放行 53 端口公共 DNS 与公共 DoH、快速回退系统 DNS
 #
 # ==================== 接入方式 (复制到你的 mihomo 配置中) ====================
@@ -78,8 +78,9 @@ payload:
   # 103.37.155.60 仅拦截 80 端口 (/fetch 明文 HTTPDNS 专用接口)
   - AND,((IP-CIDR,103.37.155.60/32,no-resolve),(DST-PORT,80))
 
-  # ==================== 微博 (Weibo) ====================
-  # 不拦截 api.weibo.cn 主域，仅拦截专用 HTTPDNS 域名及独立隔离 IP
+  # ==================== 微博 / 微博轻享版 (Weibo / Weibo Lite) ====================
+  # 微博轻享版 (com.weico.international) 共用微博 libhttpdns.so (WBDns: dns.weibo.cn + 119.29.29.29) 及阿里 OSS 203.107.1.1
+  # 不拦截 api.weibo.cn / weibointl.api.weibo.cn 主域及其共享业务 VIP (111.13.134.131 等)，直连共享 VIP 时由 sniffer 嗅探 Host: dns.weibo.cn 拦截
   - DOMAIN,dns.weibo.cn
   - IP-CIDR,39.97.128.148/32,no-resolve
   - IP-CIDR,39.97.130.51/32,no-resolve
