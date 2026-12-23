@@ -268,9 +268,8 @@ services:
     network_mode: host
     volumes:
       - ./data:/etc/soga
-      - /usr/share/zoneinfo/Asia/Singapore:/etc/localtime:ro
+      - /etc/localtime:/etc/localtime:ro
     environment:
-      - TZ=Asia/Singapore
       - type=xboard
       - server_type=$stype
       - api=webapi
