@@ -1,6 +1,7 @@
-# Mihomo (Windows 11) HTTPDNS 精简稳定拦截规则集 (behavior: classical)
-# 覆盖应用：哔哩哔哩、美团、微博、微博轻享版、抖音、小红书、虎牙（仅中国大陆） + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
-# 特性：零 MITM、双栈 IPv4/IPv6 全覆盖、全量 IP 附带 no-resolve、精准放行 53 端口公共 DNS 与公共 DoH、快速回退系统 DNS
+# Mihomo (Windows 11) HTTPDNS & PCDN/P2P 精简稳定拦截规则集 (behavior: classical)
+# HTTPDNS 覆盖：哔哩哔哩、美团、微博、微博轻享版、抖音、小红书、虎牙（仅中国大陆） + 其实际调用的阿里云 / 腾讯云 / 火山引擎 HTTPDNS
+# PCDN/P2P 覆盖：哔哩哔哩、抖音、虎牙（仅中国大陆） + 三者实际调用的纯第三方 PCDN 基础设施
+# 特性：零 MITM、双栈 IPv4/IPv6 全覆盖、全量 IP 附带 no-resolve、精准放行 53 端口公共 DNS 与公共 DoH、快速回退系统 DNS / 官方商业 CDN
 #
 # ==================== 接入方式 (复制到你的 mihomo 配置中) ====================
 # 1. 开启 sniffer (等价于 Surge 的 extended-matching，确保直连共享 IP 携带 SNI/Host 时也能命中域名规则)：
@@ -162,3 +163,43 @@ payload:
   # 119.29.29.29 与 119.28.28.28 仅拦截 80/443 (HTTPDNS)，放行 53 端口公共 DNS (且不拦截 1.12.12.12/120.53.53.53 公共 DoH)
   - AND,((IP-CIDR,119.29.29.29/32,no-resolve),(DST-PORT,80/443))
   - AND,((IP-CIDR,119.28.28.28/32,no-resolve),(DST-PORT,80/443))
+
+  # ==================== PCDN / P2P 拦截 (哔哩哔哩 / 抖音 / 虎牙) ====================
+  # 配合 REJECT 快速拒绝，促使播放器毫秒级回退至官方商业 CDN，避免超时转圈与上行带宽被占满
+
+  # 哔哩哔哩 (Bilibili) PCDN / MCDN / P2P
+  # 严禁拦截 bvc.bilivideo.com / upos-*-mirror*.bilivideo.com / cn-*.bilivideo.com 等官方正常节点
+  - DOMAIN-SUFFIX,mcdn.bilivideo.cn
+  - DOMAIN-SUFFIX,mcdn.bilivideo.com
+  - DOMAIN-WILDCARD,upos-*-302*.bilivideo.com
+  - DOMAIN-WILDCARD,*-pcdn-*.biliapi.net
+  - DOMAIN-WILDCARD,*-tracker.biliapi.net
+  - DOMAIN-SUFFIX,szbdyd.com
+  - DOMAIN-SUFFIX,nexusedgeio.com
+  - DOMAIN-SUFFIX,ahdohpiechei.com
+  - DOMAIN-SUFFIX,mountaintoys.cn
+  - DOMAIN-SUFFIX,bvmlt.top
+  - DOMAIN-SUFFIX,yirujs.com
+
+  # 抖音 / 字节跳动 (Douyin / ByteDance) PCDN / P2P
+  # 仅拦截经抓包与证书核验的 P2P Tracker / Seed / 非标高端口节点域，严禁拦截 douyinvod/douyincdn/bytegecko/volces 等正常业务域
+  - DOMAIN-SUFFIX,starrydyn.com
+  - DOMAIN-SUFFIX,comfylink.com
+  - DOMAIN-SUFFIX,manlaxycloud.com
+  - DOMAIN-SUFFIX,qtaeixd.com
+
+  # 虎牙 (Huya) PCDN / P2P
+  # 仅拦截独立分离的 *.p2p.huya.com 线路与 *pcdn 子域，不拦截 *.flv/hls.huya.com、cdn.huya.com 与 *.msstatic.com 正常资源
+  - DOMAIN-SUFFIX,p2p.huya.com
+  - DOMAIN-WILDCARD,*pcdn.cdn.huya.com
+  - DOMAIN-WILDCARD,*pcdn.msstatic.com
+
+  # 三者实际调用的纯第三方 PCDN 基础设施 (网心科技/星域云、PPIO 派欧云)
+  # 不拦截白山云 bsccdn.net 等兼营普通商业 CDN 的域名，避免误伤正常业务
+  - DOMAIN-SUFFIX,xycdn.com
+  - DOMAIN-SUFFIX,onethingpcs.com
+  - DOMAIN-SUFFIX,p2cdn.com
+  - DOMAIN-SUFFIX,kuiniuca.com
+  - DOMAIN-SUFFIX,uhabo.com
+  - DOMAIN-SUFFIX,tianwenca.com
+  - DOMAIN-SUFFIX,ppio.cloud
