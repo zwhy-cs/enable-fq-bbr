@@ -1,5 +1,5 @@
-#!name=HTTPDNS & PCDN Block (精简稳定版)
-#!desc=无 MITM 精准拦截中国大陆哔哩哔哩、美团、微博、微博轻享版、抖音、小红书、虎牙及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS，并补充阻止哔哩哔哩、抖音、虎牙的 PCDN/P2P；采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS 与官方商业 CDN、不卡顿不误伤。
+#!name=HTTPDNS Block (精简稳定版)
+#!desc=无 MITM 精准拦截中国大陆哔哩哔哩、美团、微博、微博轻享版、抖音、小红书、虎牙及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS；采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS、不卡顿不误伤。
 #!system=ios
 
 [Rule]
@@ -130,46 +130,6 @@ IP-CIDR,43.132.43.43/32,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,43.132.55.55/32,REJECT-NO-DROP,no-resolve,pre-matching
 # 119.29.29.29 与 119.28.28.28 仅拦截 80/443 (HTTPDNS)，放行 53 端口公共 DNS (且不拦截 1.12.12.12/120.53.53.53 公共 DoH)
 AND,((OR,((IP-CIDR,119.29.29.29/32,no-resolve),(IP-CIDR,119.28.28.28/32,no-resolve))),(OR,((DEST-PORT,80),(DEST-PORT,443)))),REJECT-NO-DROP,pre-matching
-
-# ==================== PCDN / P2P 拦截 (哔哩哔哩 / 抖音 / 虎牙) ====================
-# 采用 REJECT-NO-DROP + pre-matching 快速拒绝，促使播放器毫秒级回退至官方商业 CDN，避免超时转圈与上行带宽被占满
-
-# 哔哩哔哩 (Bilibili) PCDN / MCDN / P2P
-# 严禁拦截 bvc.bilivideo.com / upos-*-mirror*.bilivideo.com / cn-*.bilivideo.com 等官方正常节点
-DOMAIN-SUFFIX,mcdn.bilivideo.cn,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,mcdn.bilivideo.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-WILDCARD,upos-*-302*.bilivideo.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-WILDCARD,*-pcdn-*.biliapi.net,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-WILDCARD,*-tracker.biliapi.net,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,szbdyd.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,nexusedgeio.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,ahdohpiechei.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,mountaintoys.cn,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,bvmlt.top,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,yirujs.com,REJECT-NO-DROP,extended-matching,pre-matching
-
-# 抖音 / 字节跳动 (Douyin / ByteDance) PCDN / P2P
-# 仅拦截经抓包与证书核验的 P2P Tracker / Seed / 非标高端口节点域，严禁拦截 douyinvod/douyincdn/bytegecko/volces 等正常业务域
-DOMAIN-SUFFIX,starrydyn.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,comfylink.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,manlaxycloud.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,qtaeixd.com,REJECT-NO-DROP,extended-matching,pre-matching
-
-# 虎牙 (Huya) PCDN / P2P
-# 仅拦截独立分离的 *.p2p.huya.com 线路与 *pcdn 子域，不拦截 *.flv/hls.huya.com、cdn.huya.com 与 *.msstatic.com 正常资源
-DOMAIN-SUFFIX,p2p.huya.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-WILDCARD,*pcdn.cdn.huya.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-WILDCARD,*pcdn.msstatic.com,REJECT-NO-DROP,extended-matching,pre-matching
-
-# 三者实际调用的纯第三方 PCDN 基础设施 (网心科技/星域云、PPIO 派欧云)
-# 不拦截白山云 bsccdn.net 等兼营普通商业 CDN 的域名，避免误伤正常业务
-DOMAIN-SUFFIX,xycdn.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,onethingpcs.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,p2cdn.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,kuiniuca.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,uhabo.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,tianwenca.com,REJECT-NO-DROP,extended-matching,pre-matching
-DOMAIN-SUFFIX,ppio.cloud,REJECT-NO-DROP,extended-matching,pre-matching
 
 # ==================== 明文 HTTP 路径精准拦截 (无需 MITM) ====================
 # 微博共享主域 api.weibo.cn 上的明文 HTTPDNS 配置下发接口
