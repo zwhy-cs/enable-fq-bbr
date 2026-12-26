@@ -1,5 +1,5 @@
 #!name=HTTPDNS Block (精简稳定版)
-#!desc=无 MITM 精准拦截中国大陆哔哩哔哩、美团、微博、微博轻享版、抖音、小红书及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS，采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS、不卡顿不误伤。
+#!desc=无 MITM 精准拦截中国大陆哔哩哔哩、美团、微博、微博轻享版、抖音、小红书、虎牙及其依赖的阿里云/腾讯云/火山引擎双栈 HTTPDNS，采用 REJECT-NO-DROP + pre-matching 确保快速回退系统 DNS、不卡顿不误伤。
 #!system=ios
 
 [Rule]
@@ -74,6 +74,14 @@ IP-CIDR6,2401:be00:0:22::5/128,REJECT-NO-DROP,no-resolve,pre-matching
 # 其解析 IP (212.129.231.32) 与 live/miniprogram/cdn.xiaohongshu.com 共享网关，严禁按 IP 封锁；不拦截未证实为 HTTPDNS 的 gslb.xiaohongshu.com
 DOMAIN,httpdns.xiaohongshu.com,REJECT-NO-DROP,extended-matching,pre-matching
 
+# ==================== 虎牙 (Huya) ====================
+# 现网自建 HTTPDNS 域名 (/d?dn= 接口) + 腾讯云移动解析 HTTPDNS (见下方腾讯云分段)
+# httpdns.huya.com 解析 IP 与 api.huya.com / wup.huya.com 共享统一业务网关，严禁按 IP 封锁；不拦截未证实为 HTTPDNS 的 gslb.huya.com
+DOMAIN,httpdns.huya.com,REJECT-NO-DROP,extended-matching,pre-matching
+# 欢聚时代 / YY 语音组件遗留 HTTPDNS 域名 (仅按域名拦截，不拦截已退化为泛解析的 httpdns-v6.gslb.yy.com)
+DOMAIN,httpdns.gslb.yy.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,yuyin-httpdns.gslb.yy.com,REJECT-NO-DROP,extended-matching,pre-matching
+
 # ==================== 依赖的公共云 HTTPDNS ====================
 # 阿里云 HTTPDNS (B站 191607、微博等实际调用，所有 IP 均经 CN=203.107.1.1 专用证书与 /ss 调度核验)
 DOMAIN,httpdns-api.aliyuncs.com,REJECT-NO-DROP,extended-matching,pre-matching
@@ -106,7 +114,7 @@ IP-CIDR6,2408:4001:f10::381/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2408:4003:1f40::1af/128,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2408:4003:1f40::30a/128,REJECT-NO-DROP,no-resolve,pre-matching
 
-# 腾讯云 / DNSPod HTTPDNS (覆盖美团等应用的 MSDKDns / 公共云 HTTPDNS 调度集群)
+# 腾讯云 / DNSPod HTTPDNS (覆盖美团、虎牙等应用的 MSDKDns / 公共云 HTTPDNS 调度集群)
 DOMAIN-SUFFIX,httpdns.pro,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN-SUFFIX,httpdns.run,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN-SUFFIX,httpdns.host,REJECT-NO-DROP,extended-matching,pre-matching
