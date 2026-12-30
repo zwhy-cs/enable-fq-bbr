@@ -91,14 +91,60 @@ payload:
   # ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
   # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
   - DOMAIN,dig.bdurl.net
+  - DOMAIN,dig-ec.bdurl.net
+  - DOMAIN,dig-sc.bdurl.net
+  - DOMAIN,dig-nc.bdurl.net
+  - DOMAIN,dns.bdurl.net
   - DOMAIN,dig.zjurl.cn
   - DOMAIN,doh.zjurl.cn
   - DOMAIN,httpdns.volcengineapi.com
+  - DOMAIN,httpdns-ec.volcengineapi.com
+  - DOMAIN,httpdns-sc.volcengineapi.com
+  - DOMAIN,httpdns-nc.volcengineapi.com
   - DOMAIN,httpdns.volces.com
   - DOMAIN,httpdns.bytedance.com
-  # 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用网段 (CN=101.36.166.16, /q?host= 接口)
+  # 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用节点 (/q?host= 接口，经与业务/TNC 域名隔离核验)
+  # 华北 (CN=101.36.166.16)
+  - IP-CIDR,101.36.166.8/30,no-resolve
   - IP-CIDR,101.36.166.16/30,no-resolve
   - IP-CIDR6,2401:be00:0:22::5/128,no-resolve
+  # 华东 / 华南 (CN=139.224.82.203 纯 IP 证书集群)
+  - IP-CIDR,8.129.43.221/32,no-resolve
+  - IP-CIDR,8.129.63.1/32,no-resolve
+  - IP-CIDR,8.129.65.198/32,no-resolve
+  - IP-CIDR,8.133.123.137/32,no-resolve
+  - IP-CIDR,8.133.123.138/32,no-resolve
+  - IP-CIDR,8.133.123.139/32,no-resolve
+  - IP-CIDR,8.133.123.140/32,no-resolve
+  - IP-CIDR,8.133.123.141/32,no-resolve
+  - IP-CIDR,8.133.123.144/32,no-resolve
+  - IP-CIDR,8.134.240.5/32,no-resolve
+  - IP-CIDR,8.134.240.7/32,no-resolve
+  - IP-CIDR,8.134.240.8/32,no-resolve
+  - IP-CIDR,8.134.240.36/32,no-resolve
+  - IP-CIDR,8.134.241.5/32,no-resolve
+  - IP-CIDR,8.134.241.6/32,no-resolve
+  - IP-CIDR,8.134.241.7/32,no-resolve
+  - IP-CIDR,8.134.241.67/32,no-resolve
+  - IP-CIDR,39.108.86.124/32,no-resolve
+  - IP-CIDR,39.108.128.77/32,no-resolve
+  - IP-CIDR,39.108.162.200/32,no-resolve
+  - IP-CIDR,47.106.84.116/32,no-resolve
+  - IP-CIDR,47.106.88.76/32,no-resolve
+  - IP-CIDR,47.106.91.205/32,no-resolve
+  - IP-CIDR,47.119.215.139/32,no-resolve
+  - IP-CIDR,47.119.215.140/32,no-resolve
+  - IP-CIDR,47.119.215.141/32,no-resolve
+  - IP-CIDR,101.132.174.146/32,no-resolve
+  - IP-CIDR,101.132.183.92/32,no-resolve
+  - IP-CIDR,106.14.23.11/32,no-resolve
+  - IP-CIDR,106.14.156.236/32,no-resolve
+  - IP-CIDR,120.78.189.22/32,no-resolve
+  - IP-CIDR,120.78.234.27/32,no-resolve
+  - IP-CIDR,139.196.208.61/32,no-resolve
+  - IP-CIDR,139.224.30.139/32,no-resolve
+  - IP-CIDR,139.224.56.191/32,no-resolve
+  - IP-CIDR,139.224.82.203/32,no-resolve
 
   # ==================== 小红书 (Xiaohongshu) ====================
   # 现网自建 HTTPDNS 域名 (/dns?host= 接口，返回 ips_v4/ips_v6)

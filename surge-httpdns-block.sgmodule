@@ -60,14 +60,60 @@ IP-CIDR6,2400:89c0:1053:3::51/128,REJECT-NO-DROP,no-resolve,pre-matching
 # ==================== 抖音 / 字节跳动 (Douyin / ByteDance) ====================
 # 严禁拦截 *.zijieapi.com / get_domains (TNC 网络初始化) / snssdk.com，避免抖音重试风暴或断网
 DOMAIN,dig.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dig-ec.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dig-sc.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dig-nc.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dns.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dig.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,doh.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdns.volcengineapi.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns-ec.volcengineapi.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns-sc.volcengineapi.com,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,httpdns-nc.volcengineapi.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdns.volces.com,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,httpdns.bytedance.com,REJECT-NO-DROP,extended-matching,pre-matching
-# 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用网段 (CN=101.36.166.16, /q?host= 接口)
+# 火山引擎 / 抖音纯 IP 证书直连 HTTPDNS 专用节点 (/q?host= 接口，经与业务/TNC 域名隔离核验)
+# 华北 (CN=101.36.166.16)
+IP-CIDR,101.36.166.8/30,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR,101.36.166.16/30,REJECT-NO-DROP,no-resolve,pre-matching
 IP-CIDR6,2401:be00:0:22::5/128,REJECT-NO-DROP,no-resolve,pre-matching
+# 华东 / 华南 (CN=139.224.82.203 纯 IP 证书集群)
+IP-CIDR,8.129.43.221/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.129.63.1/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.129.65.198/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.133.123.137/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.133.123.138/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.133.123.139/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.133.123.140/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.133.123.141/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.133.123.144/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.240.5/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.240.7/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.240.8/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.240.36/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.241.5/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.241.6/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.241.7/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,8.134.241.67/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,39.108.86.124/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,39.108.128.77/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,39.108.162.200/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.106.84.116/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.106.88.76/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.106.91.205/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.119.215.139/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.119.215.140/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,47.119.215.141/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,101.132.174.146/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,101.132.183.92/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.14.23.11/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,106.14.156.236/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,120.78.189.22/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,120.78.234.27/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,139.196.208.61/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,139.224.30.139/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,139.224.56.191/32,REJECT-NO-DROP,no-resolve,pre-matching
+IP-CIDR,139.224.82.203/32,REJECT-NO-DROP,no-resolve,pre-matching
 
 # ==================== 小红书 (Xiaohongshu) ====================
 # 现网自建 HTTPDNS 域名 (/dns?host= 接口，返回 ips_v4/ips_v6)
