@@ -63,6 +63,7 @@ DOMAIN,dig.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dig-ec.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dig-sc.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dig-nc.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
+DOMAIN,dig-tlsv3.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dns.bdurl.net,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,dig.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching
 DOMAIN,doh.zjurl.cn,REJECT-NO-DROP,extended-matching,pre-matching

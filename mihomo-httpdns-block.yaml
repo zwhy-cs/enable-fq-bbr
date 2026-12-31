@@ -94,6 +94,7 @@ payload:
   - DOMAIN,dig-ec.bdurl.net
   - DOMAIN,dig-sc.bdurl.net
   - DOMAIN,dig-nc.bdurl.net
+  - DOMAIN,dig-tlsv3.bdurl.net
   - DOMAIN,dns.bdurl.net
   - DOMAIN,dig.zjurl.cn
   - DOMAIN,doh.zjurl.cn
